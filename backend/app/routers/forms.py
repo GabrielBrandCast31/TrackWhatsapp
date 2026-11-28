@@ -82,6 +82,8 @@ class AiIn(BaseModel):
     tone: str = ""
     questions: int = 0
     notes: str = ""
+    # telas de conteudo que educam o lead entre as perguntas
+    content_screens: bool = True
 
 
 @router.post("/ai-generate")
@@ -101,6 +103,8 @@ class TextIn(BaseModel):
     number_id: int | None = None
     business: str = ""
     tone: str = ""
+    # telas de conteudo intercaladas nas perguntas do usuario (so com IA)
+    content_screens: bool = False
 
 
 @router.post("/ai-from-text")

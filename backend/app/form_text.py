@@ -157,7 +157,7 @@ SYSTEM = (
 )
 
 
-def _prompt(text: str, brief: str, tom: str) -> str:
+def _prompt(text: str, brief: str, tom: str, educar: bool = False) -> str:
     tipos = ", ".join(forms.FIELD_TYPES)
     return (
         "Monte o formulário a partir das perguntas abaixo (entre as marcas <<< e >>>).\n\n"
@@ -179,16 +179,18 @@ def _prompt(text: str, brief: str, tom: str) -> str:
         "- `placeholder` curto quando ajudar; `help` só se a pergunta precisar de contexto.\n"
         "- Tire do texto da pergunta as marcações (opcional, marque quantos quiser, *).\n"
         "- Se houver uma linha \"Título:\", use-a como headline e não como pergunta.\n"
-        "- Escreva title (nome interno curto), headline (o que o lead vê), description "
+        + (form_ai.REGRA_EDUCAR.replace("entre as perguntas", "entre as perguntas do usuário, sem mudar nenhuma delas")
+           if educar else form_ai.REGRA_SO_PERGUNTAS)
+        + "- Escreva title (nome interno curto), headline (o que o lead vê), description "
         "(1 frase de apoio) e thank_you (mensagem após o envio) combinando com as perguntas.\n"
         "\nResponda APENAS este JSON, sem texto fora dele:\n"
         '{"title":"","headline":"","description":"","thank_you":"",'
-        '"fields":[{"label":"","type":"","required":true,"options":[],"placeholder":"","help":""}]}'
+        '"fields":[{"label":"","type":"","required":true,"options":[],"placeholder":"","help":"","content":""}]}'
     )
 
 
-async def _ai_draft(text: str, brief: str, tom: str, minimo: int) -> dict:
-    obj = form_ai._parse_json_object(await form_ai.generate_text(_prompt(text, brief, tom), SYSTEM))
+async def _ai_draft(text: str, brief: str, tom: str, minimo: int, educar: bool = False) -> dict:
+    obj = form_ai._parse_json_object(await form_ai.generate_text(_prompt(text, brief, tom, educar), SYSTEM))
     if not obj or not isinstance(obj.get("fields"), list) or not obj["fields"]:
         raise ValueError("resposta da IA sem perguntas utilizáveis")
     fields = forms.clean_fields(obj["fields"])
@@ -212,10 +214,12 @@ async def generate(d: dict, client_label: str | None = None) -> dict:
         raise ValueError("Escreva ao menos uma pergunta — uma por linha.")
     brief = form_ai._brief(d, client_label)
     tom = (d.get("tone") or "").strip()
+    # telas de conteudo (jornada de consciencia) entre as perguntas: so se pedir
+    educar = bool(d.get("content_screens", False))
 
     erro = None
     try:
-        rascunho = await _ai_draft(text, brief, tom, len(regra["fields"]))
+        rascunho = await _ai_draft(text, brief, tom, len(regra["fields"]), educar)
         origem = "ia"
     except Exception as exc:  # noqa: BLE001
         log.warning("form_text: IA indisponível (%s) — lendo por regra", exc)
@@ -230,7 +234,10 @@ async def generate(d: dict, client_label: str | None = None) -> dict:
     quem = brief.split(" · ")[0] if brief else ""
     rascunho["title"] = rascunho["title"] or ("Formulário" + (f" — {quem}" if quem else ""))
     rascunho["headline"] = regra["headline"] or rascunho["headline"] or "Queremos te conhecer melhor"
-    rascunho["fields"] = forms.clean_fields(ensure_contact(rascunho["fields"]))
+    fields = rascunho["fields"]
+    if not educar:
+        fields = [f for f in fields if f.get("type") != forms.CONTENT_TYPE]
+    rascunho["fields"] = forms.clean_fields(ensure_contact(fields))
     for i, f in enumerate(rascunho["fields"]):
         f["id"] = f"q{i + 1}"
     return {**rascunho, "framework": FRAMEWORK_ID, "framework_name": FRAMEWORK_NAME,

@@ -106,6 +106,16 @@ async def rota():
         check("ids sequenciais", [f["id"] for f in d["fields"]] == [f"q{i + 1}" for i in range(len(d["fields"]))])
         check("11 campos (10 + WhatsApp)", len(d["fields"]) == 11, len(d["fields"]))
 
+        r = await http.post("/api/forms/ai-from-text", json={"text": TEXTO, "content_screens": True}, headers=h)
+        check("aceita content_screens", r.status_code == 200, r.text[:200])
+        check("sem IA nao inventa tela de conteudo",
+              all(f["type"] != "info" for f in r.json()["fields"]))
+
+        r = await http.post("/api/forms/ai-generate", json={"framework": "bant", "content_screens": False}, headers=h)
+        check("metodo aceita content_screens=false", r.status_code == 200, r.text[:200])
+        check("metodo sem jornada: so perguntas",
+              all(f["type"] != "info" for f in r.json()["fields"]))
+
         r = await http.post("/api/forms/ai-from-text", json={"text": "   "}, headers=h)
         check("texto vazio -> 400", r.status_code == 400, r.status_code)
 

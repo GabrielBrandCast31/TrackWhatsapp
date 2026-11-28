@@ -483,10 +483,13 @@ async def generate(d: dict, client_label: str | None = None) -> dict:
     alvo = max(MIN_Q, min(pedido or (len(fw["stages"]) + 1 + len(CONTATO)), MAX_Q))
     brief = _brief(d, client_label)
     tom = (d.get("tone") or "").strip()
+    # jornada de consciencia: telas de conteudo entre as perguntas. Desligado,
+    # sai um formulario so de perguntas.
+    educar = bool(d.get("content_screens", True))
 
     erro = None
     try:
-        rascunho = await _ai_draft(fw, brief, tom, alvo)
+        rascunho = await _ai_draft(fw, brief, tom, alvo, educar)
         origem = "ia"
     except Exception as exc:  # noqa: BLE001
         log.warning("form_ai: IA indisponível (%s) — usando o modelo do método", exc)
@@ -495,6 +498,8 @@ async def generate(d: dict, client_label: str | None = None) -> dict:
         origem = "modelo"
 
     rascunho["fields"] = forms.clean_fields(rascunho.get("fields") or [])
+    if not educar:
+        rascunho["fields"] = [f for f in rascunho["fields"] if f["type"] != forms.CONTENT_TYPE]
     if not rascunho["fields"]:
         rascunho = _template_draft(fw, brief, alvo)
         rascunho["fields"] = forms.clean_fields(rascunho["fields"])
@@ -524,7 +529,17 @@ SYSTEM = (
 )
 
 
-async def _ai_draft(fw: dict, brief: str, tom: str, alvo: int) -> dict:
+REGRA_EDUCAR = (
+    "- Inclua 1 ou 2 itens de `type` \"info\" entre as perguntas: são telas de "
+    "conteúdo (não perguntas, não contam no total) que aumentam a consciência do "
+    "lead sobre o problema ou a solução antes da pergunta seguinte. Nelas, `label` "
+    "é um título curto e `content` tem 1 a 3 frases; nunca comece nem termine o "
+    "formulário com uma delas.\n"
+)
+REGRA_SO_PERGUNTAS = "- Só perguntas: não inclua nenhum item de `type` \"info\".\n"
+
+
+async def _ai_draft(fw: dict, brief: str, tom: str, alvo: int, educar: bool = True) -> dict:
     tipos = ", ".join(forms.FIELD_TYPES)
     prompt = (
         f"Monte um formulário de captação.\n\n{_skeleton_prompt(fw, alvo)}\n"
@@ -539,12 +554,8 @@ async def _ai_draft(fw: dict, brief: str, tom: str, alvo: int) -> dict:
         "aberta valer mais que a facilidade de responder.\n"
         "- Nunca escreva o nome da etapa na pergunta. O lead não sabe o que é BANT.\n"
         "- `help` é opcional e curto; use só quando a pergunta precisar de contexto.\n"
-        "- Inclua 1 ou 2 itens de `type` \"info\" entre as perguntas: são telas de "
-        "conteúdo (não perguntas, não contam no total) que aumentam a consciência do "
-        "lead sobre o problema ou a solução antes da pergunta seguinte. Nelas, `label` "
-        "é um título curto e `content` tem 1 a 3 frases; nunca comece nem termine o "
-        "formulário com uma delas.\n"
-        "- Revise a ortografia: headline e perguntas vão para uma página pública.\n"
+        + (REGRA_EDUCAR if educar else REGRA_SO_PERGUNTAS)
+        + "- Revise a ortografia: headline e perguntas vão para uma página pública.\n"
         "\nResponda APENAS este JSON, sem texto fora dele:\n"
         '{"title":"nome interno curto","headline":"título que o lead vê",'
         '"description":"1 frase de apoio","thank_you":"mensagem após o envio",'

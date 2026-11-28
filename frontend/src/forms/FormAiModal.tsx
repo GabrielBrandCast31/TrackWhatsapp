@@ -20,6 +20,7 @@ import {
 } from './client';
 import { FIELD_TYPES, THEME_PRESETS, type ThemePreset } from './formKit';
 import { ThemePresetPicker } from './ThemePresets';
+import { Toggle } from './editorUi';
 
 const INPUT = "w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm outline-none"
   + " transition-colors placeholder:text-ink-600 focus:border-wa-500/70"
@@ -65,6 +66,9 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
   // de onde vêm as perguntas: um método comercial ou o texto do próprio usuário
   const [origem, setOrigem] = useState<"metodo" | "texto">("metodo");
   const [texto, setTexto] = useState("");
+  // jornada de consciência: telas de conteúdo entre as perguntas. Ligada por
+  // padrão no método (como sempre foi) e desligada nas perguntas do usuário.
+  const [educar, setEducar] = useState(true);
   // tema aplicado ao formulário gerado (só no modo "form")
   const [tema, setTema] = useState<ThemePreset>(THEME_PRESETS[0]);
   const [ctx, setCtx] = useState({
@@ -111,6 +115,7 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
   const pedir = (framework: string) => (framework === "texto"
     ? generateFormFromText({
       text: texto, number_id: ctx.wa_number_id || null, business: ctx.business, tone: ctx.tone,
+      content_screens: educar,
     })
     : generateFormWithAi({
       framework,
@@ -118,6 +123,7 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
       business: ctx.business, offer: ctx.offer, audience: ctx.audience,
       tone: ctx.tone, notes: ctx.notes,
       questions: ctx.questions || 0,
+      content_screens: educar,
     })).then(comTema);
   const porTexto = origem === "texto";
   const temTexto = texto.trim().length > 0;
@@ -209,7 +215,7 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                   <div role="tablist" className="mb-4 inline-flex rounded-lg border border-ink-700 p-0.5">
                     {([["metodo", "Método de qualificação"], ["texto", "Minhas perguntas"]] as const).map(([v, l]) => (
                       <button key={v} type="button" role="tab" aria-selected={origem === v}
-                        onClick={() => { setOrigem(v); setErr(""); }}
+                        onClick={() => { setOrigem(v); setEducar(v === "metodo"); setErr(""); }}
                         className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                           origem === v ? "bg-wa-500/15 text-wa-500" : "text-ink-400 hover:text-ink-100"}`}>
                         {l}
@@ -373,6 +379,20 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                       placeholder="Algo que a IA precisa saber: restrições, o que não perguntar…" />
                   </label>
                   )}
+
+                  <div className="flex items-start justify-between gap-3 rounded-xl border border-ink-800 bg-ink-950/50 p-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-ink-100">Jornada de consciência</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-400">
+                        {educar
+                          ? "Entre as perguntas, 1 ou 2 telas de conteúdo educam o lead sobre o problema e a solução."
+                          : porTexto
+                            ? "Desligada: o formulário fica só com as suas perguntas."
+                            : "Desligada: formulário direto, só com perguntas."}
+                      </p>
+                    </div>
+                    <Toggle checked={educar} onChange={setEducar} />
+                  </div>
 
                   {mode === "form" && (
                     <div>

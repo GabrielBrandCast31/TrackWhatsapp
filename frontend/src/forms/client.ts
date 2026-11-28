@@ -212,6 +212,8 @@ export interface FormTextInput {
   number_id?: number | null
   business?: string
   tone?: string
+  /** intercalar telas de conteúdo nas suas perguntas (padrão: não) */
+  content_screens?: boolean
 }
 
 export interface FormAiInput {
@@ -223,6 +225,8 @@ export interface FormAiInput {
   tone?: string
   questions?: number
   notes?: string
+  /** telas de conteúdo que educam o lead entre as perguntas (padrão: sim) */
+  content_screens?: boolean
 }
 
 /** Linha (cliente) dona do formulário — o "cliente" do ERP. */
