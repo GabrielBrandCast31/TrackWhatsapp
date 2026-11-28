@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import access, form_ai, forms, journey, phones, settings_store
+from app import access, form_ai, form_text, forms, journey, phones, settings_store
 from app import numbers as numbers_service
 from app import qualification as ql
 from app import sheets
@@ -92,6 +92,25 @@ async def ai_generate(payload: AiIn, session: AsyncSession = Depends(get_session
         label = (await _number(session, payload.number_id)).label
     try:
         return await form_ai.generate(payload.model_dump(), label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class TextIn(BaseModel):
+    text: str
+    number_id: int | None = None
+    business: str = ""
+    tone: str = ""
+
+
+@router.post("/ai-from-text")
+async def ai_from_text(payload: TextIn, session: AsyncSession = Depends(get_session)):
+    """Formulario configurado a partir das perguntas que o usuario colou. Nao grava nada."""
+    label = None
+    if payload.number_id is not None:
+        label = (await _number(session, payload.number_id)).label
+    try:
+        return await form_text.generate(payload.model_dump(), label)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

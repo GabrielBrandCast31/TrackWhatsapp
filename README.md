@@ -246,6 +246,17 @@ módulo do BrandCastERP, adaptado para cá: aqui o "cliente" do formulário é a
   conte o negócio, a oferta e o público — o **Gemini** escreve as perguntas. Sem chave, cota
   estourada ou resposta quebrada, o botão entrega o modelo pronto do método. Nada é
   publicado sem revisão no editor.
+- **Minhas perguntas** (no mesmo botão): cole as perguntas em texto, uma por linha, e o
+  formulário sai configurado — tipo de cada campo (e-mail, WhatsApp, URL, número, data, nota,
+  texto longo), opções de escolha única ou múltipla, obrigatórias e opcionais, título,
+  subtítulo e agradecimento. Opções vão logo abaixo da pergunta com `-` na frente (ou entre
+  parênteses, separadas por `/`); `(opcional)` e `(marque quantos quiser)` são entendidos;
+  uma linha `Título:` vira o headline. A IA só arruma o que está escrito — não inventa nem
+  remove pergunta — e, sem IA, a leitura por regra (`app/form_text.py`) faz o mesmo. Nome e
+  WhatsApp entram sozinhos se faltarem.
+- **Temas prontos**: 10 temas completos (cores, fonte, cantos e gradiente) — WhatsApp,
+  Brandcast, Clínica, Premium, Minimalista, Energia, Natureza, Beleza, Tech, Imobiliária —
+  escolhidos na geração com IA ou em *Aparência → Temas prontos* no editor, e ajustáveis depois.
 - **Editor** em 6 categorias (Geral, Aparência, Perguntas, Comportamento, Notificações,
   Integrações), com busca (Ctrl+K), prévia ao vivo, 11 tipos de campo, logo, paletas, uma
   pergunta por vez ou página única, capa, consentimento LGPD e redirecionamento.
@@ -331,6 +342,19 @@ Na Cloudflare: registro **A** `track` → IP da VPS (pode ficar com a nuvem lara
 
 Depois de subir: entre no painel, vá em **Admin → Usuários**, crie a conta de cada pessoa
 e troque a senha do admin inicial.
+
+### Deploy automático (GitHub Actions)
+
+Cada push na `main` dispara `.github/workflows/deploy.yml`: roda os testes do backend e o
+build do frontend e, se tudo passar, entra na VPS por SSH, faz `git pull --ff-only` e roda o
+`deploy-vps.sh`. Código quebrado para nos testes e não chega na VPS. Acompanhe em
+**Actions** no GitHub; dá para rodar na mão em *Actions → Deploy na VPS → Run workflow*.
+
+Segredos do repositório (*Settings → Secrets and variables → Actions*): `VPS_HOST`,
+`VPS_USER`, `VPS_SSH_KEY` (chave privada só do deploy, autorizada no
+`~/.ssh/authorized_keys` da VPS) e `VPS_KNOWN_HOSTS` (`ssh-keyscan -t ed25519 <ip>`).
+A pasta padrão na VPS é `/root/TrackWhatsapp` (mude com a variável `VPS_APP_DIR`).
+Não edite código direto na VPS: o `--ff-only` faz o deploy parar em vez de misturar.
 
 ### Sem docker
 

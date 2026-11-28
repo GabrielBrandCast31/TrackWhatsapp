@@ -198,9 +198,20 @@ export interface FormAiDraft {
   fields: LeadFormField[]
   framework: string
   framework_name: string
-  /** "ia" = escrito pelo Gemini; "modelo" = veio do template do método */
+  /** "ia" = escrito pelo Gemini; "modelo" = veio do template do método
+   *  (ou, nas perguntas em texto, da leitura por regra) */
   source: 'ia' | 'modelo'
   ai_error?: string | null
+  /** tema escolhido na geração (só no navegador; o backend não devolve) */
+  theme?: Partial<LeadFormTheme>
+}
+
+/** Perguntas que o usuário escreveu, uma por linha, para virar formulário. */
+export interface FormTextInput {
+  text: string
+  number_id?: number | null
+  business?: string
+  tone?: string
 }
 
 export interface FormAiInput {
@@ -236,6 +247,8 @@ export const listFormFrameworks = () =>
   )
 export const generateFormWithAi = (p: FormAiInput) =>
   request<FormAiDraft>('/api/forms/ai-generate', { method: 'POST', body: JSON.stringify(p) })
+export const generateFormFromText = (p: FormTextInput) =>
+  request<FormAiDraft>('/api/forms/ai-from-text', { method: 'POST', body: JSON.stringify(p) })
 export const listFormResponses = async (id: number) => ({
   responses: await request<LeadFormResponse[]>(`/api/forms/${id}/responses`),
 })

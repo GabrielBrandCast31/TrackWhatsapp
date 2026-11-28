@@ -19,6 +19,7 @@ import {
   withAlpha,
 } from './formKit';
 import { FormAiModal } from './FormAiModal';
+import { ThemePresetPicker } from './ThemePresets';
 import { Field, INPUT, SettingRow, Toggle } from './editorUi';
 import { SheetsPanel, validSheetsUrl } from './SheetsPanel';
 import { DEFAULT_QUALIFICATION, QualActions, QualCriteria, QualRouting, QualSimulator } from './QualificationPanel';
@@ -63,7 +64,7 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
     pixel_id: form?.pixel_id || "",
     capi_token: form?.capi_token || "",
     logo_url: form?.logo_url || "",
-    theme: { ...DEFAULT_THEME, ...(form?.theme || {}) } as LeadFormTheme,
+    theme: { ...DEFAULT_THEME, ...(form?.theme || draft?.theme || {}) } as LeadFormTheme,
     settings: { ...DEFAULT_SETTINGS, ...(form?.settings || {}) } as LeadFormSettings,
     qualification: { ...DEFAULT_QUALIFICATION, ...(form?.qualification || {}) },
   });
@@ -282,6 +283,15 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
               onChange={(e) => set("description", e.target.value)} />
           </Field>
         </>
+      ),
+    },
+    {
+      id: "temas", cat: "aparencia", icon: Sparkles, title: "Temas prontos",
+      desc: "Cores, fonte e cantos de uma vez — depois ajuste o que quiser",
+      kw: "tema temas pronto predefinicao preset estilo modelo visual aparencia",
+      body: (
+        <ThemePresetPicker value={d.theme}
+          onPick={(p) => setTheme({ ...p.theme })} />
       ),
     },
     {

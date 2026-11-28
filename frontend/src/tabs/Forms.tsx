@@ -6,6 +6,7 @@ import {
 import { FormAiModal } from '../forms/FormAiModal'
 import { FormEditorModal } from '../forms/FormEditorModal'
 import { FormResponsesModal } from '../forms/FormResponsesModal'
+import { DEFAULT_THEME } from '../forms/formKit'
 import {
   Check,
   ClipboardList,
@@ -77,6 +78,7 @@ export default function Forms() {
           description: g.description,
           thank_you: g.thank_you,
           fields: g.fields,
+          ...(g.theme ? { theme: { ...DEFAULT_THEME, ...g.theme } } : {}),
           active: false,
         })
         criados += 1
@@ -333,6 +335,7 @@ export default function Forms() {
               description: g.description,
               thank_you: g.thank_you,
               fields: g.fields,
+              ...(g.theme ? { theme: { ...DEFAULT_THEME, ...g.theme } } : {}),
             })
             setAiOpen(false)
             setEditing('new')

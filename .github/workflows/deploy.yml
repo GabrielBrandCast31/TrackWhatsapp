@@ -1,0 +1,111 @@
+# Deploy automatico na VPS a cada push na main.
+#
+# 1. testa: os testes do backend (scripts em backend/tests) e o build do frontend.
+#    Codigo quebrado para aqui e nunca chega na VPS.
+# 2. publica: entra na VPS por SSH, faz o git pull e roda o deploy-vps.sh
+#    (rebuild dos containers, ajuste dos .env, nginx/TLS e verificacao).
+#
+# Segredos do repositorio (Settings -> Secrets and variables -> Actions):
+#   VPS_HOST         IP da VPS
+#   VPS_USER         usuario do SSH (root)
+#   VPS_SSH_KEY      chave privada autorizada no ~/.ssh/authorized_keys da VPS
+#   VPS_KNOWN_HOSTS  linha do ssh-keyscan da VPS (evita aceitar host desconhecido)
+# Variavel opcional (mesma tela, aba Variables):
+#   VPS_APP_DIR      pasta do projeto na VPS (padrao: /root/TrackWhatsapp)
+
+name: Deploy na VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# um deploy por vez; um push novo nao cancela o que ja esta rodando
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Backend — dependencias
+        run: pip install -r backend/requirements.txt
+
+      - name: Backend — testes
+        working-directory: backend
+        run: |
+          falhou=0
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            if ! python "$t"; then
+              echo "::error file=backend/$t::falhou"
+              falhou=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $falhou
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend — build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  deploy:
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: producao
+    steps:
+      - name: Chave SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Pull + deploy-vps.sh
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          APP_DIR: ${{ vars.VPS_APP_DIR || '/root/TrackWhatsapp' }}
+          SHA: ${{ github.sha }}
+        run: |
+          ssh -o BatchMode=yes -o ServerAliveInterval=30 "$VPS_USER@$VPS_HOST" \
+            "APP_DIR='$APP_DIR' SHA='$SHA' bash -s" <<'REMOTO'
+          set -euo pipefail
+          cd "$APP_DIR"
+          echo "== git pull"
+          # --ff-only: se alguem mexeu no codigo direto na VPS, o deploy para em vez de misturar
+          git pull --ff-only
+          atual="$(git rev-parse HEAD)"
+          [ "$atual" = "$SHA" ] || echo "aviso: VPS em $atual, push era $SHA (ja chegou commit mais novo?)"
+          echo "== deploy-vps.sh"
+          bash deploy-vps.sh
+          REMOTO
+
+      - name: Limpa a chave
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519

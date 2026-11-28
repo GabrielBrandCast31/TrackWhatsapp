@@ -15,10 +15,11 @@ import {
   TriangleAlert, X,
 } from './icons';
 import {
-  listFormFrameworks, generateFormWithAi,
+  listFormFrameworks, generateFormWithAi, generateFormFromText,
   type FormLine, type FormAiDraft, type FormFramework, type LeadFormField,
 } from './client';
-import { FIELD_TYPES } from './formKit';
+import { FIELD_TYPES, THEME_PRESETS, type ThemePreset } from './formKit';
+import { ThemePresetPicker } from './ThemePresets';
 
 const INPUT = "w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm outline-none"
   + " transition-colors placeholder:text-ink-600 focus:border-wa-500/70"
@@ -26,6 +27,23 @@ const INPUT = "w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text
 
 /** Quantos métodos dá para gerar de uma vez no modo "form". */
 const MAX_METODOS = 2;
+
+/** Exemplo do formato aceito em "Minhas perguntas" — também é o placeholder. */
+const EXEMPLO_TEXTO = [
+  "Título: Diagnóstico gratuito",
+  "Qual o seu nome?",
+  "Qual o seu faturamento mensal?",
+  "- Até R$ 10 mil",
+  "- R$ 10 a 50 mil",
+  "- Acima de R$ 50 mil",
+  "Quais serviços te interessam? (marque quantos quiser)",
+  "- Tráfego pago",
+  "- Social media",
+  "- Site",
+  "Qual o seu Instagram? (opcional)",
+  "Conte um pouco sobre o seu negócio",
+  "Qual o seu WhatsApp?",
+].join("\n");
 
 export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, onUse, onCreateAll }: {
   /** linhas (clientes) que o usuário vê */
@@ -44,6 +62,11 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
   const [limites, setLimites] = useState({ min: 4, max: 20 });
   // métodos marcados, na ordem em que foram escolhidos
   const [sel, setSel] = useState<string[]>(["bant"]);
+  // de onde vêm as perguntas: um método comercial ou o texto do próprio usuário
+  const [origem, setOrigem] = useState<"metodo" | "texto">("metodo");
+  const [texto, setTexto] = useState("");
+  // tema aplicado ao formulário gerado (só no modo "form")
+  const [tema, setTema] = useState<ThemePreset>(THEME_PRESETS[0]);
   const [ctx, setCtx] = useState({
     wa_number_id: defaultLine, business: "", offer: "", audience: "", tone: "", notes: "", questions: 0,
   });
@@ -83,13 +106,21 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
     });
   }
 
-  const pedir = (framework: string) => generateFormWithAi({
-    framework,
-    number_id: ctx.wa_number_id || null,
-    business: ctx.business, offer: ctx.offer, audience: ctx.audience,
-    tone: ctx.tone, notes: ctx.notes,
-    questions: ctx.questions || 0,
-  });
+  // o tema escolhido vai junto no rascunho: o editor abre com ele aplicado
+  const comTema = (d: FormAiDraft): FormAiDraft => (mode === "form" ? { ...d, theme: { ...tema.theme } } : d);
+  const pedir = (framework: string) => (framework === "texto"
+    ? generateFormFromText({
+      text: texto, number_id: ctx.wa_number_id || null, business: ctx.business, tone: ctx.tone,
+    })
+    : generateFormWithAi({
+      framework,
+      number_id: ctx.wa_number_id || null,
+      business: ctx.business, offer: ctx.offer, audience: ctx.audience,
+      tone: ctx.tone, notes: ctx.notes,
+      questions: ctx.questions || 0,
+    })).then(comTema);
+  const porTexto = origem === "texto";
+  const temTexto = texto.trim().length > 0;
   // Escolher o cliente já dá contexto de negócio sem digitar nada.
   const cliente = clients.find((c) => c.id === ctx.wa_number_id);
 
@@ -98,10 +129,10 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
   async function gerar() {
     setBusy(true); setErr("");
     try {
-      const res = await Promise.allSettled(sel.map(pedir));
+      const res = await Promise.allSettled(porTexto ? [pedir("texto")] : sel.map(pedir));
       const ok = res.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
       const falhas = res.flatMap((r, i) => (r.status === "rejected"
-        ? [`${escolhidos[i]?.name || sel[i]}: ${r.reason instanceof Error ? r.reason.message : "falha ao gerar"}`]
+        ? [`${porTexto ? "Suas perguntas" : escolhidos[i]?.name || sel[i]}: ${r.reason instanceof Error ? r.reason.message : "falha ao gerar"}`]
         : []));
       if (!ok.length) { setErr(falhas.join(" · ") || "Falha ao gerar o formulário."); return; }
       setDrafts(ok); setAba(0);
@@ -149,7 +180,9 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                 {mode === "fields" ? "Gerar perguntas com IA" : "Gerar formulário com IA"}
               </h2>
               <p className="text-sm text-ink-400">
-                {multi
+                {porTexto
+                  ? "Cole as suas perguntas, uma por linha — o formulário sai pronto e configurado."
+                  : multi
                   ? "Escolha até 2 métodos de qualificação e conte o contexto — a IA escreve um formulário para cada."
                   : "Escolha o método de qualificação e conte o contexto — a IA escreve as perguntas."}
               </p>
@@ -164,14 +197,52 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
           {drafts.length
             ? <Revisao drafts={drafts} aba={Math.min(aba, drafts.length - 1)} onAba={setAba} mode={mode}
                 onVoltar={() => { setDrafts([]); setErr(""); }}
+                voltarLabel={porTexto ? "Editar perguntas" : undefined}
                 onRegerar={regerar} busy={busy} err={err}
                 onUse={() => onUse(drafts[Math.min(aba, drafts.length - 1)])}
                 onCriarTodos={multi && drafts.length > 1 ? criarTodos : undefined}
                 criando={criando} linha={cliente?.name || ""} />
             : (
               <div className="grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-                {/* ---------- métodos ---------- */}
+                {/* ---------- origem das perguntas ---------- */}
                 <div className="min-w-0">
+                  <div role="tablist" className="mb-4 inline-flex rounded-lg border border-ink-700 p-0.5">
+                    {([["metodo", "Método de qualificação"], ["texto", "Minhas perguntas"]] as const).map(([v, l]) => (
+                      <button key={v} type="button" role="tab" aria-selected={origem === v}
+                        onClick={() => { setOrigem(v); setErr(""); }}
+                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          origem === v ? "bg-wa-500/15 text-wa-500" : "text-ink-400 hover:text-ink-100"}`}>
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+
+                  {porTexto ? (
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">Suas perguntas</h3>
+                        {!temTexto && (
+                          <button type="button" onClick={() => setTexto(EXEMPLO_TEXTO)}
+                            className="text-xs font-medium text-wa-500 hover:underline">
+                            Usar o exemplo
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-ink-400">
+                        Uma pergunta por linha. Opções logo abaixo, com <code className="text-ink-100">-</code> na frente
+                        (ou entre parênteses, separadas por <code className="text-ink-100">/</code>). Escreva
+                        {" "}<em>(opcional)</em> ou <em>(marque quantos quiser)</em> quando for o caso. O tipo de cada
+                        campo — e-mail, WhatsApp, nota, número, texto longo — é deduzido sozinho.
+                      </p>
+                      <textarea className={`${INPUT} mt-3 min-h-[340px] font-mono text-[13px] leading-relaxed`}
+                        value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={8000}
+                        placeholder={EXEMPLO_TEXTO} spellCheck />
+                      <p className="mt-1.5 text-[11px] text-ink-400">
+                        Se faltar nome ou WhatsApp, eles entram sozinhos — sem o telefone o lead não chega no CRM.
+                      </p>
+                    </div>
+                  ) : (
+                  <>
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold">Método de qualificação</h3>
                     {multi && (
@@ -232,6 +303,8 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                       );
                     })}
                   </div>
+                  </>
+                  )}
                 </div>
 
                 {/* ---------- contexto ---------- */}
@@ -257,6 +330,7 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                       placeholder={cliente ? `Ex.: ${cliente.name} — o que ela vende` : "Ex.: clínica odontológica em BH"} />
                   </label>
 
+                  {!porTexto && (<>
                   <label className="block">
                     <span className="mb-1 block text-xs text-ink-400">Oferta desta campanha</span>
                     <input className={INPUT} value={ctx.offer}
@@ -270,13 +344,15 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                       onChange={(e) => setCtx({ ...ctx, audience: e.target.value })}
                       placeholder="Ex.: adultos 35+ na Grande BH" />
                   </label>
+                  </>)}
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className={`grid gap-3 ${porTexto ? "grid-cols-1" : "grid-cols-2"}`}>
                     <label className="block">
                       <span className="mb-1 block text-xs text-ink-400">Tom de voz</span>
                       <input className={INPUT} value={ctx.tone}
                         onChange={(e) => setCtx({ ...ctx, tone: e.target.value })} placeholder="Próximo, direto…" />
                     </label>
+                    {!porTexto && (
                     <label className="block">
                       <span className="mb-1 block text-xs text-ink-400">Nº de perguntas</span>
                       <select className={INPUT} value={ctx.questions}
@@ -286,14 +362,26 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                           .map((n) => <option key={n} value={n}>{n}</option>)}
                       </select>
                     </label>
+                    )}
                   </div>
 
+                  {!porTexto && (
                   <label className="block">
                     <span className="mb-1 block text-xs text-ink-400">Observações</span>
                     <textarea className={`${INPUT} min-h-[70px]`} value={ctx.notes}
                       onChange={(e) => setCtx({ ...ctx, notes: e.target.value })}
                       placeholder="Algo que a IA precisa saber: restrições, o que não perguntar…" />
                   </label>
+                  )}
+
+                  {mode === "form" && (
+                    <div>
+                      <span className="mb-1.5 block text-xs text-ink-400">
+                        Tema <span className="text-ink-600">· {tema.name}</span>
+                      </span>
+                      <ThemePresetPicker compact value={tema.theme} onPick={setTema} />
+                    </div>
+                  )}
 
                   {err && (
                     <p className="flex items-start gap-1.5 rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
@@ -301,18 +389,20 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                     </p>
                   )}
 
-                  <button type="button" onClick={gerar} disabled={busy || !frameworks.length}
+                  <button type="button" onClick={gerar} disabled={busy || (porTexto ? !temTexto : !frameworks.length)}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-wa-500 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-[filter] hover:brightness-110 disabled:opacity-50">
                     {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                     {busy
-                      ? (sel.length > 1 ? `Escrevendo os ${sel.length} formulários…` : "Escrevendo as perguntas…")
+                      ? (porTexto ? "Montando o formulário…"
+                        : sel.length > 1 ? `Escrevendo os ${sel.length} formulários…` : "Escrevendo as perguntas…")
+                      : porTexto ? "Montar formulário"
                       : sel.length > 1
                         ? `Gerar ${sel.length} formulários (${escolhidos.map((f) => f.name).join(" + ")})`
                         : `Gerar com ${escolhidos[0]?.name || "IA"}`}
                   </button>
                   {busy && (
                     <p className="text-center text-[11px] text-ink-400">
-                      Leva de 15 segundos a 1 minuto e meio{sel.length > 1 ? " — os dois saem em paralelo" : ""}. Pode deixar esta janela aberta.
+                      Leva de 15 segundos a 1 minuto e meio{!porTexto && sel.length > 1 ? " — os dois saem em paralelo" : ""}. Pode deixar esta janela aberta.
                     </p>
                   )}
                 </div>
@@ -327,7 +417,7 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
 // ---------------------------------------------------------------------------
 // Revisão do rascunho
 // ---------------------------------------------------------------------------
-function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, onRegerar, onUse, onCriarTodos, criando, linha }: {
+function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, voltarLabel, onRegerar, onUse, onCriarTodos, criando, linha }: {
   drafts: FormAiDraft[];
   aba: number;
   onAba: (i: number) => void;
@@ -335,6 +425,8 @@ function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, onRegerar, onU
   busy: boolean;
   err: string;
   onVoltar: () => void;
+  /** texto do botão de voltar; padrão: "Trocar método" */
+  voltarLabel?: string;
   onRegerar: () => void;
   onUse: () => void;
   /** presente só quando há mais de um rascunho para gravar junto */
@@ -354,7 +446,7 @@ function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, onRegerar, onU
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button onClick={onVoltar}
           className="inline-flex items-center gap-1 rounded-md border border-ink-700 px-2.5 py-1.5 text-xs text-ink-400 hover:text-ink-100">
-          <ArrowLeft className="size-3.5" /> {drafts.length > 1 ? "Trocar métodos" : "Trocar método"}
+          <ArrowLeft className="size-3.5" /> {voltarLabel || (drafts.length > 1 ? "Trocar métodos" : "Trocar método")}
         </button>
         {drafts.length > 1
           ? (
@@ -379,7 +471,9 @@ function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, onRegerar, onU
         </span>
         {draft.source === "modelo" && (
           <span className="inline-flex items-center gap-1 rounded-md bg-amber-950/60 px-2 py-1 text-[11px] text-amber-300">
-            <TriangleAlert className="size-3" /> Modelo do método — a IA não respondeu{draft.ai_error ? ` (${draft.ai_error})` : ""}
+            <TriangleAlert className="size-3" />
+            {draft.framework === "texto" ? " Montado por regra — a IA não respondeu" : " Modelo do método — a IA não respondeu"}
+            {draft.ai_error ? ` (${draft.ai_error})` : ""}
           </span>
         )}
       </div>

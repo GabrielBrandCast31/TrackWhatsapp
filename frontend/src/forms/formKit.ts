@@ -11,6 +11,44 @@ export const DEFAULT_THEME: LeadFormTheme = {
   font: "sans", radius: "xl", gradient: true,
 };
 
+/** Tema pronto: cores, fonte, cantos e gradiente de uma vez. O texto do botão
+ *  fica de fora de propósito — é conteúdo do formulário, não aparência. */
+export interface ThemePreset {
+  id: string;
+  name: string;
+  hint: string;
+  theme: Omit<LeadFormTheme, "button">;
+}
+
+export const THEME_PRESETS: ThemePreset[] = [
+  { id: "whatsapp", name: "WhatsApp", hint: "Escuro, verde, o padrão",
+    theme: { primary: "#25d366", bg: "#0b141a", text: "#e9edef", font: "sans", radius: "xl", gradient: true } },
+  { id: "brandcast", name: "Brandcast", hint: "Roxo da agência",
+    theme: { primary: "#8b5cf6", bg: "#0f0a1e", text: "#f4f4f5", font: "sans", radius: "xl", gradient: true } },
+  { id: "clinica", name: "Clínica", hint: "Claro e confiável — saúde",
+    theme: { primary: "#0ea5e9", bg: "#f8fafc", text: "#0f172a", font: "sans", radius: "xl", gradient: false } },
+  { id: "premium", name: "Premium", hint: "Preto e dourado, serifada",
+    theme: { primary: "#d4af37", bg: "#0c0a09", text: "#f5f0e6", font: "serif", radius: "md", gradient: false } },
+  { id: "minimal", name: "Minimalista", hint: "Branco, preto, sem enfeite",
+    theme: { primary: "#111827", bg: "#ffffff", text: "#111827", font: "sans", radius: "md", gradient: false } },
+  { id: "energia", name: "Energia", hint: "Laranja vibrante — varejo",
+    theme: { primary: "#f97316", bg: "#1a0f0a", text: "#fff7ed", font: "sans", radius: "full", gradient: true } },
+  { id: "natureza", name: "Natureza", hint: "Verde claro — bem-estar",
+    theme: { primary: "#16a34a", bg: "#f0fdf4", text: "#14532d", font: "sans", radius: "xl", gradient: false } },
+  { id: "beleza", name: "Beleza", hint: "Rosa suave — estética",
+    theme: { primary: "#db2777", bg: "#fff1f6", text: "#500724", font: "serif", radius: "full", gradient: false } },
+  { id: "tech", name: "Tech", hint: "Azul neon, fonte técnica",
+    theme: { primary: "#22d3ee", bg: "#020617", text: "#e2e8f0", font: "mono", radius: "md", gradient: true } },
+  { id: "imobiliaria", name: "Imobiliária", hint: "Azul-marinho sóbrio",
+    theme: { primary: "#c8a35a", bg: "#0b1b33", text: "#eef2f7", font: "serif", radius: "md", gradient: true } },
+];
+
+/** O preset que bate com o tema atual (ignorando o texto do botão), se houver. */
+export function matchPreset(theme: Partial<LeadFormTheme>): ThemePreset | undefined {
+  return THEME_PRESETS.find((p) => (Object.keys(p.theme) as (keyof ThemePreset["theme"])[])
+    .every((k) => String(p.theme[k]).toLowerCase() === String(theme[k] ?? "").toLowerCase()));
+}
+
 export const DEFAULT_SETTINGS: LeadFormSettings = {
   layout: "step",
   show_cover: true, cover_button: "Começar",
