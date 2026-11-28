@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # deploy-vps.sh — sobe a Evolution + o tracker na VPS e deixa os dois falando.
 #
-# Uso (na VPS, na pasta do tracker):
-#   bash deploy-vps.sh                 # faz tudo
+# Instalacao do zero numa VPS (Ubuntu/Debian), como root:
+#   git clone <repo> /opt/trackwhatsapp && cd /opt/trackwhatsapp
+#   CERT_EMAIL=voce@dominio bash deploy-vps.sh
+# Ele instala o Docker se faltar, gera os .env (segredos aleatorios) na primeira
+# vez, sobe Evolution + tracker, e poe nginx + HTTPS na frente.
+#
+# Atualizar depois:  git pull && bash deploy-vps.sh
+#   (os .env ja existentes sao preservados; so os campos abaixo sao reescritos)
+#
 #   bash deploy-vps.sh --dry-run       # so mostra o que faria, nao muda nada
 #
 # Variaveis opcionais:
-#   EVO_DIR=/caminho/evolution   pasta do compose da Evolution (padrao: ../evolution)
+#   EVO_DIR=/caminho/evolution   pasta do compose da Evolution. Padrao: ../evolution
+#                                se ela existir (instalacao antiga), senao a pasta
+#                                evolution/ que vem neste repositorio.
 #   EVO_HOST_PORT=8083           porta do HOST so pro painel /manager
 #   PUBLIC_IP=1.2.3.4            IP publico, se a deteccao automatica falhar
 #   DOMAIN=track.agenciabrandcast.com.br
@@ -44,7 +53,19 @@ set -euo pipefail
 # "Name or service not known" apareceu na hora de cadastrar linha.
 EVO_INTERNAL_URL="http://evolution_api:8080"
 TRACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EVO_DIR="${EVO_DIR:-$(cd "$TRACK_DIR/.." && pwd)/evolution}"
+if [ -z "${EVO_DIR:-}" ]; then
+  # Ja existe um container evolution_api de pe? Usa a pasta do compose dele:
+  # subir outra Evolution aqui bateria no mesmo container_name.
+  evo_running_dir="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' \
+                      evolution_api 2>/dev/null || true)"
+  if [ -n "$evo_running_dir" ] && [ -f "$evo_running_dir/docker-compose.yml" ]; then
+    EVO_DIR="$evo_running_dir"
+  else
+    EVO_DIR="$(cd "$TRACK_DIR/.." && pwd)/evolution"
+    # sem Evolution instalada ao lado: usa a que vem no repositorio
+    [ -f "$EVO_DIR/docker-compose.yml" ] || EVO_DIR="$TRACK_DIR/evolution"
+  fi
+fi
 EVO_HOST_PORT="${EVO_HOST_PORT:-8083}"
 # ${DOMAIN-...} (sem ':') pra que DOMAIN= vazio desligue o TLS de proposito.
 DOMAIN="${DOMAIN-track.agenciabrandcast.com.br}"
@@ -66,27 +87,33 @@ run()  { if [ "$DRY_RUN" -eq 1 ]; then echo "  (dry-run) $*"; else "$@"; fi; }
 # ---------------------------------------------------------------- 1. requisitos
 step "1/8 Requisitos"
 
-command -v docker >/dev/null || err "docker nao encontrado."
-docker compose version >/dev/null 2>&1 || err "'docker compose' (v2) nao encontrado. Este script nao usa docker-compose v1."
-[ -f "$TRACK_DIR/docker-compose.yml" ] || err "nao achei docker-compose.yml em $TRACK_DIR"
-[ -f "$TRACK_DIR/.env" ] || err "nao achei $TRACK_DIR/.env — copie o da sua maquina (rsync) antes de rodar."
-
-if [ ! -d "$EVO_DIR" ]; then
-  err "nao achei a pasta da Evolution em $EVO_DIR.
-  Ela nao esta em nenhum git, entao precisa vir por rsync da sua maquina:
-    rsync -av ~/Documents/Gabriel/Teste/evolution/ usuario@ESTA-VPS:$EVO_DIR/
-  Ou aponte outra pasta:  EVO_DIR=/caminho bash deploy-vps.sh"
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+  command -v sudo >/dev/null && SUDO="sudo"
 fi
-[ -f "$EVO_DIR/.env" ] || err "nao achei $EVO_DIR/.env (esta no .gitignore da Evolution — copie por rsync)."
-ok "docker, compose e as duas pastas no lugar."
+
+if ! command -v docker >/dev/null; then
+  command -v curl >/dev/null || err "docker nao encontrado (e nem curl pra instalar)."
+  [ "$(id -u)" -eq 0 ] || [ -n "$SUDO" ] || err "docker nao encontrado. Rode como root pra eu instalar."
+  info "docker nao encontrado — instalando pelo script oficial (get.docker.com)..."
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "  (dry-run) curl -fsSL https://get.docker.com | $SUDO sh"
+  else
+    curl -fsSL https://get.docker.com | $SUDO sh || err "a instalacao do docker falhou (acima)."
+    $SUDO systemctl enable --now docker >/dev/null 2>&1 || true
+  fi
+fi
+if [ "$DRY_RUN" -eq 0 ]; then
+  docker compose version >/dev/null 2>&1 || err "'docker compose' (v2) nao encontrado. Este script nao usa docker-compose v1."
+fi
+[ -f "$TRACK_DIR/docker-compose.yml" ] || err "nao achei docker-compose.yml em $TRACK_DIR"
+[ -f "$EVO_DIR/docker-compose.yml" ] || err "nao achei o compose da Evolution em $EVO_DIR.
+  Aponte a pasta certa:  EVO_DIR=/caminho bash deploy-vps.sh"
+ok "docker e compose no lugar. Evolution: $EVO_DIR"
 
 # O TLS mexe no host (apt, /etc/nginx, /etc/letsencrypt): checa antes de tocar nos .env.
-SUDO=""
 if [ -n "$DOMAIN" ]; then
-  if [ "$(id -u)" -ne 0 ]; then
-    command -v sudo >/dev/null || err "o passo de TLS precisa de root. Rode como root ou instale o sudo."
-    SUDO="sudo"
-  fi
+  [ "$(id -u)" -eq 0 ] || [ -n "$SUDO" ] || err "o passo de TLS precisa de root. Rode como root ou instale o sudo."
   command -v nginx >/dev/null && command -v certbot >/dev/null || command -v apt-get >/dev/null \
     || err "nginx/certbot nao instalados e nao achei apt-get pra instalar. Instale os dois e rode de novo."
   # Se a 80 ja e de outro servico (um container, um Caddy...), o nginx nao sobe.
@@ -107,6 +134,44 @@ fi
 # ------------------------------------------------------------------ 2. IP/env
 step "2/8 Ajustando os .env para esta maquina"
 
+# Segredo aleatorio sem depender de openssl/python. od nao fecha o pipe cedo,
+# entao o pipefail nao derruba o script com SIGPIPE.
+gen_secret() { od -An -tx1 -N24 /dev/urandom | tr -d ' 
+'; }
+get_kv() { grep -m1 "^$2=" "$1" 2>/dev/null | cut -d= -f2- || true; }
+
+# Primeira instalacao: cria os .env a partir dos .example. Os que ja existem nao
+# sao recriados — so os campos vazios ganham valor.
+NEW_ADMIN_PASS=""
+if [ ! -f "$TRACK_DIR/.env" ]; then
+  run cp "$TRACK_DIR/.env.example" "$TRACK_DIR/.env"
+  info "criei $TRACK_DIR/.env a partir do .env.example."
+  if [ "$DRY_RUN" -eq 0 ]; then
+    # a senha padrao do .env.example esta no README: numa instalacao nova ela nunca vale
+    NEW_ADMIN_PASS="$(gen_secret | cut -c1-16)"
+    sed -i "s#^ADMIN_PASSWORD=.*#ADMIN_PASSWORD=${NEW_ADMIN_PASS}#" "$TRACK_DIR/.env"
+  fi
+fi
+if [ ! -f "$EVO_DIR/.env" ]; then
+  [ -f "$EVO_DIR/.env.example" ] || err "nao achei $EVO_DIR/.env nem $EVO_DIR/.env.example."
+  run cp "$EVO_DIR/.env.example" "$EVO_DIR/.env"
+  info "criei $EVO_DIR/.env a partir do .env.example."
+fi
+
+if [ "$DRY_RUN" -eq 0 ]; then
+  # JWT vazio = todo mundo cai do login a cada restart
+  [ -n "$(get_kv "$TRACK_DIR/.env" JWT_SECRET)" ] || { sed -i "s#^JWT_SECRET=.*#JWT_SECRET=$(gen_secret)$(gen_secret)#" "$TRACK_DIR/.env"; info "JWT_SECRET gerado."; }
+  # As duas apikeys tem de ser iguais. Vale a que ja existir (Evolution primeiro:
+  # e ela que as instancias pareadas conhecem); nenhuma = gera uma.
+  EVO_KEY="$(get_kv "$EVO_DIR/.env" AUTHENTICATION_API_KEY)"
+  [ -n "$EVO_KEY" ] || EVO_KEY="$(get_kv "$TRACK_DIR/.env" EVOLUTION_API_KEY)"
+  [ -n "$EVO_KEY" ] || { EVO_KEY="$(gen_secret)"; info "apikey da Evolution gerada."; }
+  # So a Evolution que vem no repo usa EVO_DB_PASSWORD; numa antiga a chave nem existe.
+  if grep -q '^EVO_DB_PASSWORD=' "$EVO_DIR/.env" && [ -z "$(get_kv "$EVO_DIR/.env" EVO_DB_PASSWORD)" ]; then
+    sed -i "s#^EVO_DB_PASSWORD=.*#EVO_DB_PASSWORD=$(gen_secret)#" "$EVO_DIR/.env"
+  fi
+fi
+
 # So IPv4: com IPv6 a URL "http://IP:porta" sai invalida (precisaria de colchetes)
 # e o registro A da Cloudflare tambem e IPv4.
 IP="${PUBLIC_IP:-$(curl -4 -s --max-time 8 ifconfig.me || true)}"
@@ -126,13 +191,14 @@ info "URL publica do painel: $PUBLIC_URL"
 # Estes tres sao os unicos valores que diferem entre a sua maquina e a VPS.
 set_kv() { # arquivo chave valor
   local f="$1" k="$2" v="$3"
-  grep -q "^${k}=" "$f" || err "chave ${k} nao existe em ${f}"
+  # no dry-run o .env pode nem existir ainda (seria copiado do .example)
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "  (dry-run) ${f}: ${k}=${v}"
-  else
-    sed -i "s#^${k}=.*#${k}=${v}#" "$f"
-    echo "  ${k}=${v}"
+    return
   fi
+  grep -q "^${k}=" "$f" || err "chave ${k} nao existe em ${f}"
+  sed -i "s#^${k}=.*#${k}=${v}#" "$f"
+  echo "  ${k}=${v}"
 }
 # Igual ao set_kv, mas cria a chave se ela nao existir: vale pras chaves novas,
 # que nao estao no .env de quem ja tinha a aplicacao rodando antes delas.
@@ -155,12 +221,22 @@ set_kv "$TRACK_DIR/.env" EVOLUTION_BASE_URL  "$EVO_INTERNAL_URL"
 # uma URL publica que para de responder derruba o rastreio inteiro em silencio.
 set_or_add_kv "$TRACK_DIR/.env" EVOLUTION_CALLBACK_BASE_URL "http://backend:8000"
 set_kv "$EVO_DIR/.env"   SERVER_URL          "http://${IP}:${EVO_HOST_PORT}"
+if [ "$DRY_RUN" -eq 0 ]; then
+  set_kv "$TRACK_DIR/.env" EVOLUTION_API_KEY      "$EVO_KEY"
+  set_kv "$EVO_DIR/.env"   AUTHENTICATION_API_KEY "$EVO_KEY"
+fi
+# Com o nginx do host na frente, a 3031 so precisa existir pro localhost.
+if [ -n "$DOMAIN" ]; then
+  set_or_add_kv "$TRACK_DIR/.env" APP_BIND "127.0.0.1"
+else
+  set_or_add_kv "$TRACK_DIR/.env" APP_BIND "0.0.0.0"
+fi
 ok ".env ajustados."
 
 # ------------------------------------------------------------- 3. sobe a evolution
 step "3/8 Subindo a Evolution (ela cria a rede evolution-net)"
 
-run docker compose --project-directory "$EVO_DIR" up -d
+run env EVO_HOST_PORT="$EVO_HOST_PORT" docker compose --project-directory "$EVO_DIR" up -d
 if [ "$DRY_RUN" -eq 0 ]; then
   docker network inspect evolution-net -f '{{.Name}}' >/dev/null 2>&1 \
     || err "a rede evolution-net nao foi criada — veja: docker compose --project-directory $EVO_DIR logs"
@@ -423,6 +499,11 @@ if [ "$DRY_RUN" -eq 0 ]; then
   echo "  Painel do tracker : ${PUBLIC_URL}"
   echo "  Painel da Evolution: http://127.0.0.1:${EVO_HOST_PORT}/manager"
   echo "                       (so localhost — use: ssh -L ${EVO_HOST_PORT}:127.0.0.1:${EVO_HOST_PORT} usuario@${IP})"
+  echo
+  echo "  Login             : $(get_kv "$TRACK_DIR/.env" ADMIN_USER)"
+  if [ -n "$NEW_ADMIN_PASS" ]; then
+    echo "  Senha (gerada agora): ${NEW_ADMIN_PASS}   <- anote; tambem fica em ADMIN_PASSWORD no .env"
+  fi
   echo
   echo "Agora crie a linha pelo painel e leia o QR code. O que este script NAO faz:"
   echo "  - parear o WhatsApp (o QR e manual, por design)"

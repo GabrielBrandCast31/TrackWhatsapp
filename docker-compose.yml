@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: tracker
       POSTGRES_PASSWORD: tracker
@@ -15,6 +16,7 @@ services:
 
   backend:
     build: ./backend
+    restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://tracker:tracker@db:5432/tracker
@@ -51,13 +53,17 @@ services:
 
   frontend:
     build: ./frontend
+    restart: unless-stopped
     depends_on:
       - backend
+    # Com o nginx do host na frente (deploy-vps.sh com DOMAIN), APP_BIND=127.0.0.1
+    # no .env: so o proxy com TLS fala com o mundo. Porta publicada pelo Docker
+    # passa por cima do ufw, entao sem isso a 3031 ficaria aberta em http puro.
     ports:
-      - '3031:80'
+      - '${APP_BIND:-0.0.0.0}:3031:80'
 
 networks:
-  # criada pelo compose da Evolution (Teste/evolution/docker-compose.yml).
+  # criada pelo compose da Evolution (evolution/docker-compose.yml deste repo).
   # 'external' = este compose nao cria nem apaga: suba a Evolution primeiro,
   # senao o 'docker compose up' daqui falha dizendo que a rede nao existe.
   evolution-net:

@@ -1,0 +1,66 @@
+# Evolution API que acompanha o tracker. O deploy-vps.sh usa esta pasta quando
+# nao acha uma Evolution ja instalada em ../evolution — assim um 'git clone' na
+# VPS ja traz tudo. Os valores secretos vem do .env ao lado (gerado pelo script
+# a partir do .env.example; fica fora do git).
+services:
+  api:
+    image: evoapicloud/evolution-api:v2.3.7
+    # o tracker chama 'http://evolution_api:8080' pela rede evolution-net: este
+    # nome e contrato (deploy-vps.sh e .env do tracker), nao mude.
+    container_name: evolution_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVO_DB_PASSWORD}@evolution_postgres:5432/evolution?schema=public
+      CACHE_REDIS_URI: redis://evolution_redis:6379/6
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    # so localhost: o painel /manager se abre por tunel ssh. O tracker nao usa
+    # esta porta, fala com a Evolution pela rede interna.
+    ports:
+      - '127.0.0.1:${EVO_HOST_PORT:-8083}:8080'
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks:
+      - evolution-net
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: evolution_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVO_DB_PASSWORD}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U evolution']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - evolution-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: evolution_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - evolution_redis:/data
+    networks:
+      - evolution-net
+
+networks:
+  # nome fixo (sem prefixo do projeto): o compose do tracker entra nela como external.
+  evolution-net:
+    name: evolution-net
+
+volumes:
+  evolution_instances:
+  evolution_pgdata:
+  evolution_redis:
