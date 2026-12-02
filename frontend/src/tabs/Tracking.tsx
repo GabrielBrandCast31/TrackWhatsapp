@@ -10,6 +10,7 @@ import {
   type RuleCatalog,
   type SimulationResult,
 } from '../api'
+import EventPicker, { customEventError } from '../EventPicker'
 import { useNumber } from '../numberContext'
 import MetaConnect from './MetaConnect'
 import {
@@ -290,6 +291,8 @@ function RuleEditor({
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
   const eventInfo = catalog.events.find((e) => e.name === draft.event_name)
+  const isCustomEvent = !eventInfo
+  const eventError = isCustomEvent ? customEventError(draft.event_name) : null
 
   // simulação com debounce: o veredito vem do backend, a mesma função que o
   // webhook usa — o simulador não pode "achar" diferente do disparo real.
@@ -364,14 +367,12 @@ function RuleEditor({
       <div className="flex items-end gap-3">
         <div className="flex-1">
           <Field label="Evento">
-            <Select value={draft.event_name} onChange={(e) => patch({ event_name: e.target.value })}>
-              {catalog.events.map((e) => (
-                <option key={e.name} value={e.name}>
-                  {e.label}
-                  {e.accepts_value ? ' (aceita valor)' : ''}
-                </option>
-              ))}
-            </Select>
+            <EventPicker
+              value={draft.event_name}
+              events={catalog.events}
+              optionSuffix={(name) => (catalog.events.find((e) => e.name === name)?.accepts_value ? ' (aceita valor)' : '')}
+              onChange={(name) => patch({ event_name: name })}
+            />
           </Field>
         </div>
         <TrashButton onClick={() => void remove()} title="remover regra" />
@@ -408,7 +409,7 @@ function RuleEditor({
 
       <div className="space-y-2 border-t border-ink-800 pt-3">
         <span className="block text-xs font-medium text-ink-300">
-          Valor {eventInfo?.accepts_value ? '(opcional)' : '(o evento escolhido normalmente não usa valor)'}
+          Valor {isCustomEvent || eventInfo?.accepts_value ? '(opcional)' : '(o evento escolhido normalmente não usa valor)'}
         </span>
         <RadioGroup
           name={`value-${rule?.id ?? 'novo'}`}
@@ -483,7 +484,9 @@ function RuleEditor({
       {err && <Banner tone="bad">{err}</Banner>}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" size="sm" disabled={busy || !dirty || !draft.keyword.trim()} onClick={save}>
+        <Button variant="primary" size="sm" disabled={busy || !dirty || !draft.keyword.trim() || eventError !== null}
+          onClick={save}
+        >
           {busy ? 'salvando…' : rule ? 'Salvar regra' : 'Criar regra'}
         </Button>
         {dirty && <Badge tone="warn">alterações não salvas</Badge>}
@@ -525,6 +528,9 @@ function ObjectiveEvents({
 
   if (!overview) return null
   const dirty = JSON.stringify(draft) !== JSON.stringify(instance.objective_events ?? {})
+  const invalid = Object.values(draft).some(
+    (name) => !events.some((e) => e.name === name) && customEventError(name) !== null,
+  )
 
   return (
     <Card
@@ -542,22 +548,17 @@ function ObjectiveEvents({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {overview.objectives.map((o) => (
             <Field key={o.value} label={o.label}>
-              <Select
+              <EventPicker
                 value={draft[o.value] ?? ''}
-                onChange={(e) => {
+                events={events}
+                emptyLabel={`padrão (${o.default_event})`}
+                onChange={(name) => {
                   const next = { ...draft }
-                  if (e.target.value) next[o.value] = e.target.value
+                  if (name) next[o.value] = name
                   else delete next[o.value]
                   setDraft(next)
                 }}
-              >
-                <option value="">padrão ({o.default_event})</option>
-                {events.map((e) => (
-                  <option key={e.name} value={e.name}>
-                    {e.label}
-                  </option>
-                ))}
-              </Select>
+              />
             </Field>
           ))}
         </div>
@@ -566,12 +567,13 @@ function ObjectiveEvents({
           Click to WhatsApp). Lead sem campanha conhecida usa o evento padrão da linha. Nas regras de palavra-chave,
           escolha o evento <em>“Pelo objetivo da campanha”</em> para a mesma frase do atendente disparar{' '}
           <code className="font-mono">Lead</code> numa campanha de Cadastros e <code className="font-mono">Purchase</code>{' '}
-          numa de Vendas.
+          numa de Vendas. Para mandar um nome seu (ex.: <code className="font-mono">AgendamentoConfirmado</code>), escolha{' '}
+          <em>“Evento personalizado…”</em>.
         </p>
         {msg && <Banner tone={msg.tone}>{msg.text}</Banner>}
         <Button
           variant="primary"
-          disabled={busy || !dirty}
+          disabled={busy || !dirty || invalid}
           onClick={async () => {
             setBusy(true)
             setMsg(null)
@@ -661,7 +663,9 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
             Crie regras para disparar eventos quando o atendente responder com termos específicos. Por padrão o
             evento sai quando <strong className="text-ink-300">o atendente</strong> envia uma mensagem contendo a
             palavra-chave — é o momento em que a conversa virou atendimento de verdade, e não quando a pessoa só
-            disse “oi”. Use o simulador de cada regra para conferir antes de valer no chat.
+            disse “oi”. Além dos eventos padrão, dá para mandar um <strong className="text-ink-300">evento
+            personalizado</strong> com o nome que você quiser — ele sai atribuído ao anúncio de WhatsApp do mesmo jeito.
+            Use o simulador de cada regra para conferir antes de valer no chat.
           </p>
 
           {rules.length === 0 && !adding && (

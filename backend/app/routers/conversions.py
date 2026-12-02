@@ -106,6 +106,13 @@ async def create_conversion(payload: ConversionIn, session: AsyncSession = Depen
     if invalid:
         raise HTTPException(status_code=400, detail=f"Destino invalido: {', '.join(invalid)}")
 
+    if payload.event_name:
+        from app.services.rules import event_name_error
+
+        payload.event_name = payload.event_name.strip()
+        if error := event_name_error(payload.event_name):
+            raise HTTPException(status_code=400, detail=error)
+
     targets = payload.destinations or enabled_destinations(cfg)
     if not targets:
         raise HTTPException(

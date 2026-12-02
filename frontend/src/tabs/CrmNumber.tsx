@@ -19,6 +19,7 @@ import {
 } from '../api'
 import { ContactAttendanceCard } from '../AttendanceParts'
 import { ContactFormAnswers } from '../forms/ContactFormAnswers'
+import EventPicker, { customEventError } from '../EventPicker'
 import { ContactJourney } from '../JourneyView'
 import { ChannelIcon, ObjectiveChip, SourceDetails, SourceTag } from '../LeadSource'
 import { MessagePayloadToggle } from '../MessagePayload'
@@ -480,15 +481,12 @@ function FireBox({ contact, onFired }: { contact: CrmContactDetail; onFired: () 
         </div>
       ) : (
         <Field label="Evento">
-          <Select value={eventName} onChange={(e) => setEventName(e.target.value)}>
-            {!events.some((e) => e.name === eventName) && <option value={eventName}>{eventName}</option>}
-            {events.map((e) => (
-              <option key={e.name} value={e.name}>
-                {e.label}
-                {e.name === src.suggested_event ? ' — sugerido' : ''}
-              </option>
-            ))}
-          </Select>
+          <EventPicker
+            value={eventName}
+            events={events}
+            optionSuffix={(name) => (name === src.suggested_event ? ' — sugerido' : '')}
+            onChange={setEventName}
+          />
         </Field>
       )}
 
@@ -515,7 +513,7 @@ function FireBox({ contact, onFired }: { contact: CrmContactDetail; onFired: () 
       <Button
         full
         variant="primary"
-        disabled={busy}
+        disabled={busy || (mode === 'custom' && !events.some((e) => e.name === eventName) && customEventError(eventName) !== null)}
         onClick={async () => {
           setBusy(true)
           setMsg(null)

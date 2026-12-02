@@ -30,6 +30,33 @@ EVENT_CATALOG = (
 
 NO_EVENT = "__none__"
 
+# Evento personalizado: qualquer nome fora do catalogo, desde que o Meta aceite.
+# Ele sai do mesmo jeito que os padrao (action_source=business_messaging +
+# ctwa_clid); no Gerenciador de Eventos vira conversao personalizada.
+CUSTOM_EVENT_MAX = 50
+_CUSTOM_EVENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def event_name_error(name: str | None) -> str | None:
+    """Mensagem de erro se o nome nao serve como evento; None se serve."""
+    name = (name or "").strip()
+    if not name:
+        return "Informe o nome do evento."
+    if any(e["name"] == name for e in EVENT_CATALOG):
+        return None
+    if len(name) > CUSTOM_EVENT_MAX:
+        return f"Nome do evento personalizado com no máximo {CUSTOM_EVENT_MAX} caracteres."
+    if not _CUSTOM_EVENT.match(name):
+        return (
+            "Evento personalizado: só letras sem acento, números e _, começando por letra "
+            "(ex.: AgendamentoConfirmado)."
+        )
+    return None
+
+
+def is_custom_event(name: str | None) -> bool:
+    return bool(name) and not any(e["name"] == name for e in EVENT_CATALOG)
+
 MATCH_MODES = ("broad", "exact")
 DIRECTIONS = ("attendant", "customer", "any")
 VALUE_MODES = ("none", "fixed", "extract")

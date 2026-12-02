@@ -75,6 +75,10 @@ class RulePatch(BaseModel):
 def _validate(data: RuleIn | RulePatch) -> None:
     if data.set_stage == "":
         data.set_stage = None
+    if data.event_name is not None:
+        data.event_name = data.event_name.strip()
+        if error := engine.event_name_error(data.event_name):
+            raise HTTPException(status_code=400, detail=error)
     if data.set_stage is not None and data.set_stage not in funnel.ORDER[1:]:
         raise HTTPException(status_code=400, detail=f"Etapa inválida: {data.set_stage}")
     if isinstance(data, RuleIn) and data.event_name == engine.NO_EVENT and not data.set_stage:

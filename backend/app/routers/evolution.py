@@ -174,9 +174,13 @@ def _apply_meta(number: WaNumber, payload: InstanceIn | InstancePatch) -> None:
         overrides[field] = value.strip()
     if payload.objective_events is not None:
         # guarda so o que foi escolhido; objetivo sem evento volta para o padrao
-        overrides["objective_events"] = {
-            k: v.strip() for k, v in payload.objective_events.items() if v and v.strip()
-        }
+        from app.services.rules import NO_EVENT, event_name_error
+
+        chosen = {k: v.strip() for k, v in payload.objective_events.items() if v and v.strip()}
+        for event in chosen.values():
+            if event == NO_EVENT or (error := event_name_error(event)):
+                raise HTTPException(status_code=400, detail=error or "Escolha um evento para o objetivo.")
+        overrides["objective_events"] = chosen
     # com pixel e token na linha, o destino Meta esta ligado pra ela
     if overrides.get("meta_dataset_id") and overrides.get("meta_capi_token"):
         overrides["meta_capi_enabled"] = True
