@@ -186,6 +186,33 @@ async def main():
         ev = (await http.get(f"/api/journeys/{TL}", headers=nic)).json()
         check("form_submit na linha do tempo da jornada", any(e["event_name"] == "form_submit" for e in ev["events"]))
 
+        print("clonar")
+        await http.patch(f"/api/forms/{f['id']}", headers=nic, json={
+            "whatsapp_notify": "31977776666",
+            "settings": {**f["settings"], "whatsapp_phone": "31988887777", "webhook_url": "https://hook.ex/x"},
+        })
+        r = await http.post(f"/api/forms/{f['id']}/clone", headers=nic, json={"wa_number_id": B})
+        check("nicolas não clona pra linha B", r.status_code == 404, r.status_code)
+        r = await http.post(f"/api/forms/{f['id']}/clone", headers=outra, json={"wa_number_id": B})
+        check("outra usuária não clona o que não vê", r.status_code == 404, r.status_code)
+        r = await http.post(f"/api/forms/{f['id']}/clone", headers=adm, json={"wa_number_id": B})
+        c = r.json()
+        cf = c.get("form", {})
+        check("clone na linha B", r.status_code == 200 and cf["wa_number_id"] == B, r.text)
+        check("clone com link novo e pausado", cf["slug"] != slug and cf["active"] is False, cf.get("slug"))
+        check("clone leva perguntas e textos", cf["fields"] == f["fields"] and cf["headline"] == "Avaliação gratuita")
+        check("clone sem respostas", cf["responses"] == 0 and cf["views"] == 0)
+        check("clone não leva Pixel/token próprios", cf["pixel_id"] == "" and not cf["capi_token__set"] and cf["settings"]["use_line_pixel"])
+        check("clone não leva número, aviso nem webhook",
+              cf["settings"]["whatsapp_phone"] == "" and cf["whatsapp_notify"] == "" and cf["settings"]["webhook_url"] == "", cf["settings"])
+        check("clone avisa o que zerou", len(c["reset"]) >= 3, c["reset"])
+        check("clone mantém o redirecionamento ligado", cf["settings"]["whatsapp_redirect"] is True)
+        check("outra usuária vê o clone na linha dela", len((await http.get("/api/forms", headers=outra)).json()) == 1)
+        r = await http.post(f"/api/forms/{f['id']}/clone", headers=nic, json={"wa_number_id": A})
+        cs = r.json()
+        check("cópia na mesma linha leva tudo", cs["form"]["title"].endswith("(cópia)") and cs["form"]["capi_token__set"]
+              and cs["form"]["whatsapp_notify"] == "31977776666" and cs["reset"] == [], cs)
+
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)
 

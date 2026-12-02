@@ -245,6 +245,12 @@ export const createForm = (f: Record<string, unknown>) =>
 export const updateForm = (id: number, f: Record<string, unknown>) =>
   request<LeadForm>(`/api/forms/${id}`, { method: 'PATCH', body: JSON.stringify(f) })
 export const deleteForm = (id: number) => request<void>(`/api/forms/${id}`, { method: 'DELETE' })
+/** Copia para a linha escolhida, pausada e com link novo. `reset` = o que precisa configurar de novo. */
+export const cloneForm = (id: number, numberId: number) =>
+  request<{ form: LeadForm; reset: string[] }>(`/api/forms/${id}/clone`, {
+    method: 'POST',
+    body: JSON.stringify({ wa_number_id: numberId }),
+  })
 export const listFormFrameworks = () =>
   request<{ frameworks: FormFramework[]; min_questions: number; max_questions: number; ai_available: boolean }>(
     '/api/forms/frameworks',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import {
-  createForm, deleteForm, listForms, updateForm, type FormAiDraft, type FormLine, type LeadForm,
+  cloneForm, createForm, deleteForm, listForms, updateForm, type FormAiDraft, type FormLine, type LeadForm,
 } from '../forms/client'
 import { FormAiModal } from '../forms/FormAiModal'
 import { FormEditorModal } from '../forms/FormEditorModal'
@@ -14,6 +14,8 @@ import {
   ExternalLink,
   ImageIcon,
   Inbox,
+  Layers,
+  X,
   Plus,
   Search,
   Settings2,
@@ -21,7 +23,7 @@ import {
   Trash2,
 } from '../forms/icons'
 import { useNumber } from '../numberContext'
-import { Banner } from '../ui'
+import { Banner, Button, Field, Select } from '../ui'
 
 /** Formulários de captação: páginas /f/{slug} no mesmo domínio do painel, usadas
  *  como destino das campanhas. Cada resposta vira conversa no CRM da linha. */
@@ -36,6 +38,9 @@ export default function Forms() {
   // rascunho da IA: abre o editor pré-preenchido, sem salvar nada antes da revisão
   const [draft, setDraft] = useState<Partial<LeadForm> | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cloning, setCloning] = useState<LeadForm | null>(null)
+  // depois de clonar: o editor abre na cópia com o aviso do que ficou para trás
+  const [cloneNote, setCloneNote] = useState<{ line: string; reset: string[] } | null>(null)
 
   const lines: FormLine[] = useMemo(() => numbers.map((n) => ({ id: n.id, name: n.label })), [numbers])
 
@@ -287,6 +292,13 @@ export default function Forms() {
                     <ExternalLink className="size-3.5" /> Abrir
                   </a>
                   <button
+                    onClick={() => setCloning(f)}
+                    title="Copiar este formulário para outra linha"
+                    className="inline-flex items-center gap-1 rounded-md border border-ink-700 px-2 py-1.5 text-xs text-ink-200 hover:bg-white/5"
+                  >
+                    <Layers className="size-3.5" /> Clonar
+                  </button>
+                  <button
                     onClick={() => void remover(f)}
                     title="Excluir"
                     className="ml-auto rounded-md p-1.5 text-ink-500 hover:text-red-300"
@@ -305,6 +317,35 @@ export default function Forms() {
         </div>
       )}
 
+      {cloning && (
+        <CloneModal
+          form={cloning}
+          lines={lines}
+          onClose={() => setCloning(null)}
+          onCloned={(copy, reset) => {
+            setCloning(null)
+            load()
+            setCloneNote({ line: copy.number_label ?? '', reset })
+            setEditing(copy)
+          }}
+        />
+      )}
+      {cloneNote && editing && editing !== 'new' && (
+        <div className="fixed inset-x-0 top-3 z-[60] mx-auto w-[min(640px,calc(100%-32px))]">
+          <div className="flex items-start gap-3 rounded-xl border border-wa-500/30 bg-ink-900 px-4 py-3 text-xs leading-relaxed text-ink-200 shadow-2xl">
+            <div className="flex-1">
+              <strong className="text-wa-500">Clonado para {cloneNote.line || 'a linha escolhida'}</strong> — a cópia está
+              pausada, com link próprio.{' '}
+              {cloneNote.reset.length > 0
+                ? `Configure de novo: ${cloneNote.reset.join('; ')}.`
+                : 'Revise e ative quando estiver pronta.'}
+            </div>
+            <button onClick={() => setCloneNote(null)} className="text-ink-500 hover:text-ink-200" title="fechar">
+              <X className="size-4" />
+            </button>
+          </div>
+        </div>
+      )}
       {editing && (
         <FormEditorModal
           form={editing === 'new' ? null : editing}
@@ -314,10 +355,12 @@ export default function Forms() {
           onClose={() => {
             setEditing(null)
             setDraft(null)
+            setCloneNote(null)
           }}
           onSaved={() => {
             setEditing(null)
             setDraft(null)
+            setCloneNote(null)
             load()
           }}
         />
@@ -352,6 +395,88 @@ export default function Forms() {
           }}
         />
       )}
+    </div>
+  )
+}
+
+/** Escolhe a linha de destino. A cópia sai pausada; o que é do cliente (Pixel
+ *  próprio, número, aviso, planilha, webhook) fica para configurar na nova linha. */
+function CloneModal({
+  form,
+  lines,
+  onClose,
+  onCloned,
+}: {
+  form: LeadForm
+  lines: FormLine[]
+  onClose: () => void
+  onCloned: (copy: LeadForm, reset: string[]) => void
+}) {
+  const others = lines.filter((l) => l.id !== form.wa_number_id)
+  const [target, setTarget] = useState<number>(others[0]?.id ?? form.wa_number_id ?? 0)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const same = target === form.wa_number_id
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-4 pt-24 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="w-full max-w-md space-y-4 rounded-2xl border border-ink-700 bg-ink-900 p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-ink-100">Clonar formulário</h3>
+            <p className="mt-0.5 text-xs text-ink-500">“{form.title}”</p>
+          </div>
+          <button onClick={onClose} className="text-ink-500 hover:text-ink-200" title="fechar">
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <Field label="Para qual linha">
+          <Select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+            {lines.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+                {l.id === form.wa_number_id ? ' (mesma linha — duplicar)' : ''}
+              </option>
+            ))}
+          </Select>
+        </Field>
+
+        <p className="text-[11px] leading-relaxed text-ink-500">
+          Vão junto perguntas, textos, visual, logo, qualificação e mensagem de primeiro atendimento. A cópia sai{' '}
+          <strong className="text-ink-300">pausada</strong>, com link novo e sem respostas.
+          {!same &&
+            ' Pixel e token próprios, número do WhatsApp, aviso da equipe, planilha e webhook são do cliente e ficam em branco — o evento passa a usar o Pixel da nova linha.'}
+        </p>
+
+        {err && <Banner tone="bad">{err}</Banner>}
+
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy || !target}
+            onClick={async () => {
+              setBusy(true)
+              setErr(null)
+              try {
+                const r = await cloneForm(form.id, target)
+                onCloned(r.form, r.reset)
+              } catch (e) {
+                setErr((e as Error).message)
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'clonando…' : same ? 'Duplicar' : 'Clonar'}
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

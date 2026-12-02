@@ -265,6 +265,71 @@ def apply(form: LeadForm, d: dict) -> None:
             setattr(form, k, bool(d[k]))
 
 
+# o que e do cliente (linha) e nao pode ir junto quando o formulario e clonado
+# para OUTRA linha: Pixel/token proprios, numero do WhatsApp, aviso da equipe,
+# planilha e webhook. Na mesma linha a copia leva tudo.
+CLONE_RESET_SETTINGS = {
+    "whatsapp_phone": "número do WhatsApp do redirecionamento (passa a ser o da nova linha)",
+    "meta_test_event_code": "Test Event Code do Meta",
+    "webhook_url": "webhook",
+    "sheets_url": "planilha do Google Sheets",
+}
+
+
+def clone(form: LeadForm, number_id: int, created_by: int | None = None) -> tuple[LeadForm, list[str]]:
+    """Copia do formulario para a linha `number_id`, pausada e com link novo.
+
+    Devolve a copia e a lista (para a tela) do que ficou para configurar de novo.
+    Respostas, visitas e incompletos nao vao: sao do formulario original.
+    """
+    other_line = number_id != form.wa_number_id
+    settings = clean_settings(form.settings)
+    reset: list[str] = []
+    pixel_id, capi_token, notify = form.pixel_id or "", form.capi_token or "", form.whatsapp_notify or ""
+
+    if other_line:
+        for key, label in CLONE_RESET_SETTINGS.items():
+            if settings[key]:
+                reset.append(label)
+                settings[key] = ""
+        if settings["sheets_enabled"]:
+            settings["sheets_enabled"] = False
+        settings["sheets_secret"] = ""
+        if pixel_id or capi_token:
+            reset.append("Pixel e token próprios do formulário (a cópia usa os da nova linha)")
+        if pixel_id or capi_token or settings["use_line_pixel"]:
+            settings["use_line_pixel"] = True
+        pixel_id = capi_token = ""
+        if notify:
+            reset.append("aviso da equipe no WhatsApp")
+            notify = ""
+    elif settings["sheets_secret"]:
+        # segredo e por formulario: o script colado na planilha confere ele
+        settings["sheets_secret"] = sheets.new_secret()
+
+    title = (form.title or "Formulário").strip()
+    copy = LeadForm(
+        wa_number_id=number_id,
+        slug=slugify(title),
+        title=(title if other_line else f"{title} (cópia)")[:200],
+        headline=form.headline or "",
+        description=form.description or "",
+        fields=clean_fields(form.fields),
+        theme=clean_theme(form.theme),
+        settings=settings,
+        thank_you=form.thank_you or THANK_YOU,
+        whatsapp_notify=notify,
+        create_lead=bool(form.create_lead),
+        active=False,
+        pixel_id=pixel_id,
+        capi_token=capi_token,
+        logo_url=form.logo_url or "",
+        qualification=dict(form.qualification or {}),
+        created_by=created_by,
+    )
+    return copy, reset
+
+
 def serialize(
     form: LeadForm, responses: int = 0, number: WaNumber | None = None, partials: int = 0, qualified: int = 0,
 ) -> dict:

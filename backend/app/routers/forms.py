@@ -248,6 +248,23 @@ async def update_form(form_id: int, payload: dict, session: AsyncSession = Depen
     return forms.serialize(form, counts.get(form.id, 0), number, partials.get(form.id, 0), qualified.get(form.id, 0))
 
 
+class CloneIn(BaseModel):
+    wa_number_id: int
+
+
+@router.post("/{form_id}/clone")
+async def clone_form(form_id: int, payload: CloneIn, session: AsyncSession = Depends(get_session)):
+    """Copia o formulario para outra linha (ou a mesma). Sai pausado e com link novo."""
+    form = await _form(session, form_id)
+    number = await _number(session, payload.wa_number_id)
+    user = access.current_user()
+    copy, reset = forms.clone(form, number.id, user.id if user else None)
+    session.add(copy)
+    await session.commit()
+    await session.refresh(copy)
+    return {"form": forms.serialize(copy, 0, number), "reset": reset}
+
+
 @router.delete("/{form_id}", status_code=204)
 async def delete_form(form_id: int, session: AsyncSession = Depends(get_session)):
     form = await _form(session, form_id)
