@@ -283,6 +283,25 @@ async def main():
         check("resposta guarda quem desqualificou", ult["qualified"] is False
               and ult["qualification"].get("disqualified_by") == ["canais"], ult)
 
+        # primeiro atendimento para todos: o desqualificado fica de fora; tempo próprio até o link
+        await http.patch(f"/api/forms/{j['id']}", headers=H, json={
+            "settings": {**j["settings"], "first_contact_enabled": True, "first_contact_audience": "all",
+                         "first_contact_delay": 0},
+            "qualification": {**j["qualification"], "whatsapp_only_qualified": False,
+                              "notify_lead_unqualified": False, "unqualified_redirect_delay": 12}})
+        avisos.clear()
+        r = (await subj({"nome": "Hugo", "zap": "31 98888-8888", "orc": "Acima de R$ 5 mil", "nota": "5",
+                         "canais": ["TikTok"]})).json()
+        await settle()
+        check("desqualificado: tela dele, link e tempo próprio", r["redirect_url"] == "https://exemplo.com/guia"
+              and r["redirect_delay"] == 12, r)
+        check("desqualificado: sem primeiro atendimento", all(to != "5531988888888" for to, _ in avisos), avisos)
+        avisos.clear()
+        r = (await subj({"nome": "Iris", "zap": "31 98888-9999", "orc": "Até R$ 1 mil", "nota": "5"})).json()
+        await settle()
+        check("não qualificado comum: segue recebendo o primeiro atendimento",
+              any(to == "5531988889999" for to, _ in avisos) and r["redirect_delay"] == 3, (avisos, r))
+
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)
 

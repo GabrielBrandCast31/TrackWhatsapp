@@ -108,6 +108,8 @@ export interface LeadFormQualification {
   unqualified_message: string
   /** destino opcional de quem não qualificou (um conteúdo, o site…) */
   unqualified_redirect_url: string
+  /** segundos na tela final antes de levar o não qualificado ao link */
+  unqualified_redirect_delay: number
   /** manda uma confirmação no WhatsApp do lead que não qualificou */
   notify_lead_unqualified: boolean
   unqualified_lead_message: string

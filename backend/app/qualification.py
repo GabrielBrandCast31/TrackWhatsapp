@@ -57,6 +57,7 @@ DEFAULT_CONFIG = {
     "whatsapp_only_qualified": False,
     "unqualified_message": "",        # vazio = a mensagem de obrigado do formulario
     "unqualified_redirect_url": "",   # opcional: um conteudo, o site... nunca o WhatsApp
+    "unqualified_redirect_delay": 5,  # segundos lendo a tela final antes de ir pro link
     # confirmacao automatica pro lead barrado, enviada pela instancia da linha
     "notify_lead_unqualified": False,
     "unqualified_lead_message": DEFAULT_LEAD_MESSAGE,
@@ -119,6 +120,11 @@ def clean_config(cfg) -> dict:
     out["unqualified_message"] = str(cfg.get("unqualified_message") or "").strip()[:2000]
     url = str(cfg.get("unqualified_redirect_url") or "").strip()[:500]
     out["unqualified_redirect_url"] = url if url.startswith(("http://", "https://")) else ""
+    try:
+        delay = int(cfg.get("unqualified_redirect_delay", out["unqualified_redirect_delay"]))
+    except (TypeError, ValueError):
+        delay = DEFAULT_CONFIG["unqualified_redirect_delay"]
+    out["unqualified_redirect_delay"] = max(0, min(delay, 60))
     out["unqualified_lead_message"] = (
         str(cfg.get("unqualified_lead_message") or "").strip()[:1000] or DEFAULT_LEAD_MESSAGE
     )

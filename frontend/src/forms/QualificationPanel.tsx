@@ -13,7 +13,7 @@ import { Field, INPUT, SettingRow, Toggle } from "./editorUi";
 export const DEFAULT_QUALIFICATION: LeadFormQualification = {
   enabled: false, mode: "all", min_score: 1, rules: [],
   send_event: true, event_name: "QualifiedLead", move_to_mql: true, notify_only_qualified: false,
-  whatsapp_only_qualified: false, unqualified_message: "", unqualified_redirect_url: "",
+  whatsapp_only_qualified: false, unqualified_message: "", unqualified_redirect_url: "", unqualified_redirect_delay: 5,
   notify_lead_unqualified: false,
   unqualified_lead_message: "Olá, {nome}! Recebemos as suas respostas. Nossa equipe vai analisar e, se fizer sentido, entra em contato por aqui.",
 };
@@ -193,8 +193,9 @@ function DisqualifySummary({ fields }: { fields: LeadFormField[] }) {
             ))}
           </ul>
           <p className="mt-2 text-[11px] leading-relaxed text-ink-400">
-            Quem marcar uma dessas opções sai como não qualificado, mesmo cumprindo as regras abaixo, e nunca é levado ao
-            WhatsApp da linha: fica na tela final de quem não qualificou (Destino por resultado).
+            Quem marcar uma dessas opções sai como não qualificado, mesmo cumprindo as regras abaixo, nunca é levado ao
+            WhatsApp da linha e não recebe o primeiro atendimento: vê a tela de quem não qualificou e, depois do tempo
+            escolhido, vai para o link que você definir (Destino de cada lead).
           </p>
         </>
       ) : (
@@ -277,7 +278,8 @@ export function QualRouting({ q, onChange, settings, onSettings, notifySet, hasD
       </SettingRow>
       {hasDisqualify && !q.whatsapp_only_qualified && (
         <p className="rounded-xl border border-red-400/25 bg-red-500/5 px-4 py-3 text-xs leading-relaxed text-ink-300">
-          Quem marcar uma opção desqualificatória é barrado de qualquer jeito e vai para a tela final abaixo.
+          Quem marcar uma opção desqualificatória é barrado de qualquer jeito: vai para a tela final abaixo e não recebe a
+          mensagem de primeiro atendimento.
           Os demais não qualificados continuam indo para o WhatsApp enquanto esta opção estiver desligada.
         </p>
       )}
@@ -302,6 +304,19 @@ export function QualRouting({ q, onChange, settings, onSettings, notifySet, hasD
               <p className="mt-1 text-[11px] text-amber-300">Esse endereço abre o WhatsApp — o lead não qualificado passaria para a linha do mesmo jeito.</p>
             )}
           </Field>
+          {q.unqualified_redirect_url && (
+            <SettingRow label="Tempo na tela final antes de ir para o link"
+              hint={q.unqualified_redirect_delay
+                ? `${q.unqualified_redirect_delay}s lendo a tela de quem não qualificou, depois vai para o link sozinho.`
+                : "Vai para o link na hora, sem mostrar a tela final."}>
+              <div className="flex items-center gap-2">
+                <input type="range" min={0} max={30} value={q.unqualified_redirect_delay}
+                  onChange={(e) => set({ unqualified_redirect_delay: Number(e.target.value) })}
+                  className="w-32 accent-wa-500" />
+                <span className="w-8 text-right font-mono text-xs text-ink-300">{q.unqualified_redirect_delay}s</span>
+              </div>
+            </SettingRow>
+          )}
           <SettingRow label="Confirmar o preenchimento no WhatsApp do lead"
             hint="A linha envia uma mensagem automática avisando que o formulário chegou — sem abrir a conversa pelo redirecionamento."
             help="Sai pela instância da linha, para o telefone informado no formulário. O lead pode responder a essa mensagem.">

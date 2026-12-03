@@ -650,7 +650,7 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
         "id": response.id,
         "thank_you": (blocked and qcfg["unqualified_message"]) or form.thank_you or THANK_YOU,
         "redirect_url": qcfg["unqualified_redirect_url"] if blocked else (whatsapp or settings["redirect_url"]),
-        "redirect_delay": settings["redirect_delay"],
+        "redirect_delay": qcfg["unqualified_redirect_delay"] if blocked else settings["redirect_delay"],
         "qualified_event": qualified_event,
     }
 
@@ -716,8 +716,9 @@ async def _after_submit(form_id, response_id, clean, labels, nome, phone, email,
         settings = clean_settings(form.settings)
         # quem ja recebeu a confirmacao de nao qualificado nao ganha uma segunda mensagem
         got_unqualified_msg = blocked and qcfg["notify_lead_unqualified"]
+        # desqualificado nunca recebe o primeiro atendimento, seja qual for o publico
         if (number is not None and phone and response is not None and not got_unqualified_msg
-                and first_contact_applies(settings, qualified)):
+                and not is_disqualified(response) and first_contact_applies(settings, qualified)):
             schedule(send_first_contact(form.id, response.id, phone, nome, settings["first_contact_delay"]))
 
         pixel_id, capi_token = await meta_target(session, form, number)
@@ -750,6 +751,12 @@ def schedule(coro) -> None:
     task.add_done_callback(_tasks.discard)
 
 
+def is_disqualified(response: FormResponse) -> bool:
+    """Marcou opcao desqualificatoria e segue nao qualificado (a equipe pode ter
+    corrigido na mao depois)."""
+    return response.qualified is False and bool((response.qualification or {}).get("disqualified_by"))
+
+
 def first_contact_applies(settings: dict, qualified: bool | None) -> bool:
     """Primeiro atendimento ligado e o lead esta no publico escolhido. Sem
     classificacao (None) o publico "so qualificados" nao barra ninguem."""
@@ -778,7 +785,7 @@ async def send_first_contact(form_id: int, response_id: int, phone: str, nome: s
     async with SessionLocal() as session:
         form = await session.get(LeadForm, form_id)
         response = await session.get(FormResponse, response_id)
-        if form is None or response is None or not form.wa_number_id:
+        if form is None or response is None or not form.wa_number_id or is_disqualified(response):
             return
         number = await session.get(WaNumber, form.wa_number_id)
         if number is None:

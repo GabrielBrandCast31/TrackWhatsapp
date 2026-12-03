@@ -98,6 +98,8 @@ export default function PublicFormPage({ slug }: { slug: string }) {
   // destino depois do envio: o WhatsApp da linha (montado no servidor, com o
   // TL_ID) ou a URL configurada
   const [redirectTo, setRedirectTo] = useState("");
+  /** o servidor manda o tempo: o lead barrado tem o dele, separado do padrão */
+  const [redirectDelay, setRedirectDelay] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const sid = useMemo(() => visitKey(slug), [slug]);
   // rascunho: o último corpo enviado (não repete) e o estado atual para o
@@ -143,7 +145,7 @@ export default function PublicFormPage({ slug }: { slug: string }) {
   // redireciona depois do envio, quando configurado
   useEffect(() => {
     if (!done || !redirectTo) return;
-    setRedirecting(cfg.redirect_delay);
+    setRedirecting(redirectDelay ?? cfg.redirect_delay);
     const t = window.setInterval(() => {
       setRedirecting((s) => {
         if (s <= 1) { window.clearInterval(t); window.location.href = redirectTo; return 0; }
@@ -242,6 +244,7 @@ export default function PublicFormPage({ slug }: { slug: string }) {
         }
       }
       setRedirectTo(data.redirect_url || "");
+      if (typeof data.redirect_delay === "number") setRedirectDelay(data.redirect_delay);
       setDone(data.thank_you || "Obrigado!");
     } catch (e) {
       setErrs({ __form: e instanceof Error ? e.message : "Falha ao enviar — tente de novo." });
