@@ -34,6 +34,7 @@ const EXEMPLO_TEXTO = [
   "Título: Diagnóstico gratuito",
   "Qual o seu nome?",
   "Qual o seu faturamento mensal?",
+  "- Ainda não faturo (desqualifica)",
   "- Até R$ 10 mil",
   "- R$ 10 a 50 mil",
   "- Acima de R$ 50 mil",
@@ -237,7 +238,8 @@ export function FormAiModal({ clients, defaultLine = 0, mode = "form", onClose, 
                       <p className="mt-0.5 text-xs leading-relaxed text-ink-400">
                         Uma pergunta por linha. Opções logo abaixo, com <code className="text-ink-100">-</code> na frente
                         (ou entre parênteses, separadas por <code className="text-ink-100">/</code>). Escreva
-                        {" "}<em>(opcional)</em> ou <em>(marque quantos quiser)</em> quando for o caso. O tipo de cada
+                        {" "}<em>(opcional)</em> ou <em>(marque quantos quiser)</em> quando for o caso, e
+                        {" "}<em>(desqualifica)</em> depois da opção que tira o lead do jogo. O tipo de cada
                         campo — e-mail, WhatsApp, nota, número, texto longo — é deduzido sozinho.
                       </p>
                       <textarea className={`${INPUT} mt-3 min-h-[340px] font-mono text-[13px] leading-relaxed`}
@@ -524,7 +526,10 @@ function Revisao({ drafts, aba, onAba, mode, busy, err, onVoltar, voltarLabel, o
                 {f.help && <p className="mt-0.5 text-xs text-ink-400">{f.help}</p>}
                 {!!f.options.length && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {f.options.map((o) => (
+                    {f.options.map((o) => (f.disqualify || []).includes(o) ? (
+                      <span key={o} title="Desqualifica quem marcar"
+                        className="rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] text-red-300 line-through decoration-red-400/60">⛔ {o}</span>
+                    ) : (
                       <span key={o} className="rounded bg-white/5 px-1.5 py-0.5 text-[11px] text-ink-400">{o}</span>
                     ))}
                   </div>

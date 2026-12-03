@@ -14,6 +14,8 @@ export interface LeadFormField {
   type: LeadFormFieldType
   required: boolean
   options: string[]
+  /** opções que desqualificam na hora quem marcar (só perguntas de opção) */
+  disqualify?: string[]
   placeholder: string
   help: string
   /** só no tipo 'info': o texto da tela de conteúdo */
@@ -115,6 +117,8 @@ export interface QualSimulation {
   total: number
   qualified: number
   has_rules: boolean
+  /** quantas respostas marcaram uma opção desqualificatória */
+  disqualified: number
   rules: { id: string; matched: number; text: string }[]
   fields: { field_id: string; label: string; answered: number; options: { value: string; count: number; qualified: number }[] }[]
 }
@@ -158,7 +162,7 @@ export interface LeadFormResponse {
   /** null = sem critério na hora do envio */
   qualified: boolean | null
   qualified_source: 'auto' | 'manual' | null
-  qualification: { score?: number; matched?: string[]; failed?: string[] }
+  qualification: { score?: number; matched?: string[]; failed?: string[]; disqualified_by?: string[] }
   qualified_at: string | null
   /** evento QualifiedLead no Meta */
   ql_event_status: 'sent' | 'failed' | 'skipped' | null

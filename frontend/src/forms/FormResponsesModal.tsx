@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Download, Inbox, Loader2, RotateCcw, Search, Trash2, X } from './icons';
 import {
   deleteFormPartial, listFormPartials, listFormResponses, resendToSheets, setResponseQualification,
-  type LeadForm, type LeadFormPartial, type LeadFormResponse,
+  type LeadForm, type LeadFormField, type LeadFormPartial, type LeadFormResponse,
 } from './client';
 
 type Tab = "responses" | "partials";
@@ -190,7 +190,7 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-400">
                   <span>#{r.id} · {r.created_at ? new Date(r.created_at).toLocaleString("pt-BR") : ""}</span>
-                  <QualBadge r={r} />
+                  <QualBadge r={r} fields={form.fields} />
                   <EventBadge r={r} />
                   {r.sheets_status === "sent" && (
                     <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">na planilha</span>
@@ -268,8 +268,21 @@ function Answers({ form, answers }: { form: LeadForm; answers: Record<string, st
 
 const qualLabel = (v: boolean | null) => (v === true ? "sim" : v === false ? "não" : "");
 
-function QualBadge({ r }: { r: LeadFormResponse }) {
+function QualBadge({ r, fields }: { r: LeadFormResponse; fields: LeadFormField[] }) {
   if (r.qualified == null) return <span className="rounded-md bg-white/5 px-1.5 py-0.5 text-ink-500">sem classificação</span>;
+  const disq = r.qualification?.disqualified_by || [];
+  if (r.qualified === false && r.qualified_source !== "manual" && disq.length) {
+    const motivo = disq.map((id) => {
+      const f = fields.find((x) => x.id === id);
+      const bad = (f?.disqualify || []).filter((o) => (r.answers[id] || "").split(", ").includes(o) || r.answers[id] === o);
+      return `${f?.label || id}: ${bad.join(", ") || r.answers[id] || "—"}`;
+    }).join(" · ");
+    return (
+      <span className="rounded-md bg-red-500/10 px-1.5 py-0.5 font-semibold text-red-300" title={motivo}>
+        ⛔ desqualificado · {motivo}
+      </span>
+    );
+  }
   const src = r.qualified_source === "manual" ? "manual" : `automático${
     r.qualification?.score ? ` · ${r.qualification.score} pt` : ""}`;
   return r.qualified ? (

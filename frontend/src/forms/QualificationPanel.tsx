@@ -2,7 +2,7 @@
 // lead qualifica (evento QualifiedLead no Meta, MQL no CRM, aviso) e a
 // simulação com as respostas já recebidas, para ajustar o formulário.
 import { useState } from "react";
-import { AlertCircle, Check, Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "./icons";
+import { AlertCircle, Ban, Check, Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "./icons";
 import {
   reapplyQualification, simulateQualification,
   type LeadFormField, type LeadFormQualification, type LeadFormSettings, type QualOp, type QualRule,
@@ -64,6 +64,7 @@ export function QualCriteria({ q, onChange, fields }: {
 
   return (
     <>
+      <DisqualifySummary fields={fields} />
       <SettingRow label="Classificar leads deste formulário"
         hint="Cada resposta é avaliada pelos critérios abaixo e marcada como qualificada ou não. Você pode corrigir na mão na lista de respostas."
         help="Desligado, as respostas chegam sem classificação e nenhum evento de qualificação é enviado.">
@@ -172,6 +173,40 @@ export function QualCriteria({ q, onChange, fields }: {
   );
 }
 
+// ------------------------- opções desqualificatórias ------------------------
+const disqualifying = (fields: LeadFormField[]) => fields.filter((f) => (f.disqualify || []).length > 0);
+
+/** O que desqualifica na hora, marcado nas próprias perguntas. Vale antes das
+ *  regras e mesmo com a classificação desligada. */
+function DisqualifySummary({ fields }: { fields: LeadFormField[] }) {
+  const list = disqualifying(fields);
+  return (
+    <div className="rounded-xl border border-red-400/25 bg-red-500/5 px-4 py-3">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-red-300">
+        <Ban className="size-3.5" /> Desqualifica na hora
+      </p>
+      {list.length ? (
+        <>
+          <ul className="mt-1.5 space-y-1 text-xs text-ink-300">
+            {list.map((f) => (
+              <li key={f.id}><span className="text-ink-400">{f.label}:</span> {(f.disqualify || []).join(", ")}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] leading-relaxed text-ink-400">
+            Quem marcar uma dessas opções sai como não qualificado, mesmo cumprindo as regras abaixo, e nunca é levado ao
+            WhatsApp da linha: fica na tela final de quem não qualificou (Destino por resultado).
+          </p>
+        </>
+      ) : (
+        <p className="mt-1 text-[11px] leading-relaxed text-ink-400">
+          Nenhuma opção desqualificatória. Em Perguntas, nas perguntas de opção, clique em “Desqualifica quem marcar” na
+          opção que tira o lead do jogo — ex.: “Ainda não tenho orçamento”.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ------------------------------ ao qualificar -------------------------------
 export function QualActions({ q, onChange, pixelReady, notifySet }: {
   q: LeadFormQualification; onChange: (q: LeadFormQualification) => void;
@@ -219,10 +254,12 @@ export function QualActions({ q, onChange, pixelReady, notifySet }: {
 // --------------------------- destino por resultado --------------------------
 /** Para onde cada lead vai ao terminar: o qualificado cai no WhatsApp da linha
  *  na hora; o não qualificado pode ser barrado e ficar só na tela final. */
-export function QualRouting({ q, onChange, settings, onSettings, notifySet }: {
+export function QualRouting({ q, onChange, settings, onSettings, notifySet, hasDisqualify = false }: {
   q: LeadFormQualification; onChange: (q: LeadFormQualification) => void;
   settings: LeadFormSettings; onSettings: (patch: Partial<LeadFormSettings>) => void;
   notifySet: boolean;
+  /** alguma pergunta tem opção desqualificatória: esse lead é sempre barrado */
+  hasDisqualify?: boolean;
 }) {
   const set = (patch: Partial<LeadFormQualification>) => onChange({ ...q, ...patch });
   const classifies = q.enabled && q.rules.length > 0;
@@ -238,9 +275,15 @@ export function QualRouting({ q, onChange, settings, onSettings, notifySet }: {
         help="Vale também para o redirecionamento padrão do formulário — o não qualificado só vai para o destino que você definir aqui.">
         <Toggle checked={q.whatsapp_only_qualified} onChange={(v) => set({ whatsapp_only_qualified: v })} />
       </SettingRow>
-      {q.whatsapp_only_qualified && (
+      {hasDisqualify && !q.whatsapp_only_qualified && (
+        <p className="rounded-xl border border-red-400/25 bg-red-500/5 px-4 py-3 text-xs leading-relaxed text-ink-300">
+          Quem marcar uma opção desqualificatória é barrado de qualquer jeito e vai para a tela final abaixo.
+          Os demais não qualificados continuam indo para o WhatsApp enquanto esta opção estiver desligada.
+        </p>
+      )}
+      {(q.whatsapp_only_qualified || hasDisqualify) && (
         <>
-          {!classifies && (
+          {q.whatsapp_only_qualified && !classifies && !hasDisqualify && (
             <p className={warn}>
               Ligue a classificação e crie ao menos uma regra em “Critérios de qualificação”. Sem critério, nenhum lead é barrado.
             </p>
@@ -336,13 +379,18 @@ export function QualSimulator({ formId, q, fields }: {
           {sim.total === 0 ? (
             <p className="text-xs text-ink-400">Nenhuma resposta ainda para testar.</p>
           ) : !sim.has_rules ? (
-            <p className="text-xs text-ink-400">Adicione ao menos uma regra para ver o resultado.</p>
+            <p className="text-xs text-ink-400">Adicione ao menos uma regra ou opção desqualificatória para ver o resultado.</p>
           ) : (
             <div className="rounded-xl border border-wa-500/30 bg-wa-500/5 px-4 py-3">
               <p className="text-2xl font-bold text-wa-500">{pct(sim.qualified, sim.total)}</p>
               <p className="text-xs text-ink-300">
                 {sim.qualified} de {sim.total} resposta(s) seriam qualificadas com esses critérios.
               </p>
+              {sim.disqualified > 0 && (
+                <p className="mt-1 flex items-center gap-1 text-xs text-red-300">
+                  <Ban className="size-3" /> {sim.disqualified} marcaram uma opção desqualificatória.
+                </p>
+              )}
             </div>
           )}
 

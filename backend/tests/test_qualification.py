@@ -64,6 +64,22 @@ def unit():
     c = ql.clean_config({"event_name": "nome com espaço", "mode": "x", "rules": [{"op": "zzz"}]})
     check("config inválida normaliza", c["event_name"] == "QualifiedLead" and c["mode"] == "all" and c["rules"] == [], c)
 
+    print("opções desqualificatórias")
+    d = forms.clean_fields([{**FIELDS[2], "disqualify": ["Até R$ 1 mil", "opção que não existe"]},
+                            {**FIELDS[3], "disqualify": ["TikTok"]}, {**FIELDS[0], "disqualify": ["x"]}])
+    check("só guarda opção que existe", d[0]["disqualify"] == ["Até R$ 1 mil"], d[0])
+    check("pergunta sem opções não tem desqualificação", "disqualify" not in d[2], d[2])
+    r = ql.evaluate({"enabled": True, "mode": "any", "rules": RULES}, d, {"orc": "Até R$ 1 mil", "nota": "5"})
+    check("desqualifica mesmo batendo regra", r["qualified"] is False and r["disqualified_by"] == ["orc"], r)
+    r = ql.evaluate({"enabled": False}, d, {"orc": "Até R$ 1 mil"})
+    check("desqualifica com a classificação desligada", r["qualified"] is False, r)
+    check("sem marcar, desligado segue sem classificação", ql.evaluate({}, d, {"orc": "R$ 1 a 5 mil"})["qualified"] is None)
+    r = ql.evaluate({}, d, {"canais": "Instagram, TikTok"})
+    check("múltipla escolha: uma opção marcada basta", r["disqualified_by"] == ["canais"], r)
+    check("texto do motivo", ql.disqualified_text(d, r, {"canais": "Instagram, TikTok"}) == "Canais: TikTok")
+    sim = ql.simulate({"rules": []}, d, [{"orc": "Até R$ 1 mil"}, {"orc": "R$ 1 a 5 mil"}])
+    check("simulação conta os desqualificados", sim["has_rules"] and sim["disqualified"] == 1 and sim["qualified"] == 0, sim)
+
 
 async def main():
     unit()
@@ -245,6 +261,27 @@ async def main():
         await settle()
         check("trava desligada: todo mundo vai pro WhatsApp", r["redirect_url"].startswith("https://wa.me/"), r)
         check("trava desligada: lead não recebe confirmação", all(to == "5531977770000" for to, _ in avisos), avisos)
+
+        # opção desqualificatória: barra mesmo com a trava desligada e mesmo batendo regra
+        campos = [{**f, "disqualify": ["TikTok"]} if f["id"] == "canais" else f for f in j["fields"]]
+        await http.patch(f"/api/forms/{j['id']}", headers=H, json={"fields": campos})
+        pub = (await http.get(f"/api/forms/public/{j['slug']}")).json()
+        check("página pública não expõe as opções desqualificatórias",
+              all("disqualify" not in f for f in pub["fields"]), pub["fields"])
+        avisos.clear()
+        n = len(sent)
+        r = (await subj({"nome": "Gil", "zap": "31 98888-7777", "orc": "Acima de R$ 5 mil", "nota": "5",
+                         "canais": ["Google", "TikTok"]})).json()
+        await settle()
+        check("desqualificado: não vai pro WhatsApp", r["redirect_url"] == "https://exemplo.com/guia"
+              and r["thank_you"] == "Ainda não é o momento." and not r.get("qualified_event"), r)
+        check("desqualificado: sem evento de qualificado", [e["name"] for e in sent[n:]] == ["Lead"], sent[n:])
+        equipe = [t for to, t in avisos if to == "5531977770000"]
+        check("desqualificado: aviso diz o motivo", len(equipe) == 1 and "Desqualificado* — Canais: TikTok" in equipe[0], avisos)
+        resp = (await http.get(f"/api/forms/{j['id']}/responses", headers=H)).json()
+        ult = max(resp, key=lambda x: x["id"])
+        check("resposta guarda quem desqualificou", ult["qualified"] is False
+              and ult["qualification"].get("disqualified_by") == ["canais"], ult)
 
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)

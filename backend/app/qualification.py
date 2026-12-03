@@ -9,6 +9,11 @@ combina-las:
 - `score`: soma os pontos das regras que bateram e qualifica a partir de
   `min_score`.
 
+Antes das regras vem as opcoes desqualificatorias, marcadas na propria pergunta
+(`field["disqualify"]`): quem escolhe uma delas sai desqualificado na hora, com
+ou sem regras e mesmo com a classificacao desligada — e nao vai pro WhatsApp
+da linha (ver `forms.whatsapp_blocked`).
+
 O resultado fica em `FormResponse.qualified` (True/False; None = formulario sem
 criterio). A equipe pode corrigir na mao (`qualified_source = "manual"`). Quando
 qualifica e `send_event` esta ligado, o formulario manda o evento
@@ -177,18 +182,43 @@ def rule_matches(rule: dict, answer: str, field: dict | None) -> bool:
     return False
 
 
+def disqualifying_hits(fields: list[dict], answers: dict) -> list[str]:
+    """Ids das perguntas em que o lead marcou uma opcao desqualificatoria."""
+    hits = []
+    for f in fields or []:
+        bad = {o.lower() for o in f.get("disqualify") or []}
+        if bad and any(s.lower() in bad for s in _selected(str((answers or {}).get(f["id"]) or ""), f)):
+            hits.append(f["id"])
+    return hits
+
+
+def disqualified_text(fields: list[dict], verdict: dict | None, answers: dict) -> str:
+    """"Orçamento: Ainda não tenho" — o que desqualificou, para o aviso da equipe."""
+    by_id = {f["id"]: f for f in fields or []}
+    parts = []
+    for fid in (verdict or {}).get("disqualified_by") or []:
+        f = by_id.get(fid)
+        if f is None:
+            continue
+        bad = {o.lower() for o in f.get("disqualify") or []}
+        chosen = [s for s in _selected(str((answers or {}).get(fid) or ""), f) if s.lower() in bad]
+        parts.append(f"{f.get('label') or fid}: {', '.join(chosen)}")
+    return "; ".join(parts)
+
+
 def evaluate(cfg: dict, fields: list[dict], answers: dict) -> dict:
     """Aplica os criterios as respostas.
 
-    Devolve {"qualified": bool | None, "score": int, "matched": [ids], "failed": [ids]}.
-    `qualified` e None quando o formulario nao tem criterio ligado — a resposta
-    fica "sem classificacao", nao "nao qualificada".
+    Devolve {"qualified": bool | None, "score": int, "matched": [ids], "failed": [ids],
+    "disqualified_by": [ids de pergunta]}. Opcao desqualificatoria marcada da
+    False direto, sem olhar as regras. `qualified` e None quando o formulario nao
+    tem criterio ligado nem opcao desqualificatoria marcada — a resposta fica
+    "sem classificacao", nao "nao qualificada".
     """
     cfg = clean_config(cfg)
     by_id = {f["id"]: f for f in fields or []}
-    rules = [r for r in cfg["rules"] if r["field_id"] in by_id]
-    if not cfg["enabled"] or not rules:
-        return {"qualified": None, "score": 0, "matched": [], "failed": []}
+    disqualified_by = disqualifying_hits(fields, answers)
+    rules = [r for r in cfg["rules"] if r["field_id"] in by_id] if cfg["enabled"] else []
     matched, failed, score = [], [], 0
     for r in rules:
         if rule_matches(r, str((answers or {}).get(r["field_id"]) or ""), by_id.get(r["field_id"])):
@@ -196,13 +226,18 @@ def evaluate(cfg: dict, fields: list[dict], answers: dict) -> dict:
             score += r["points"]
         else:
             failed.append(r["id"])
-    if cfg["mode"] == "all":
+    if disqualified_by:
+        qualified = False
+    elif not rules:
+        qualified = None
+    elif cfg["mode"] == "all":
         qualified = not failed
     elif cfg["mode"] == "any":
         qualified = bool(matched)
     else:
         qualified = score >= cfg["min_score"]
-    return {"qualified": qualified, "score": score, "matched": matched, "failed": failed}
+    return {"qualified": qualified, "score": score, "matched": matched, "failed": failed,
+            "disqualified_by": disqualified_by}
 
 
 def describe_rule(rule: dict, field: dict | None) -> str:
@@ -232,8 +267,9 @@ def simulate(cfg: dict, fields: list[dict], rows: list[dict]) -> dict:
     cfg = clean_config({**(cfg or {}), "enabled": True})
     by_id = {f["id"]: f for f in fields or []}
     results = [evaluate(cfg, fields, a) for a in rows]
-    has_rules = any(r["field_id"] in by_id for r in cfg["rules"])
+    has_rules = any(r["field_id"] in by_id for r in cfg["rules"]) or any(f.get("disqualify") for f in fields or [])
     qualified = sum(1 for r in results if r["qualified"])
+    disqualified = sum(1 for r in results if r["disqualified_by"])
     per_rule = []
     for rule in cfg["rules"]:
         if rule["field_id"] not in by_id:
@@ -267,6 +303,7 @@ def simulate(cfg: dict, fields: list[dict], rows: list[dict]) -> dict:
         "total": len(rows),
         "qualified": qualified if has_rules else 0,
         "has_rules": has_rules,
+        "disqualified": disqualified,
         "rules": per_rule,
         "fields": breakdown,
     }

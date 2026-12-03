@@ -63,3 +63,4 @@ export const Star = (p: P) => <I {...p}><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6
 export const Trash2 = (p: P) => <I {...p}><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" /></I>
 export const Upload = (p: P) => <I {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></I>
 export const X = (p: P) => <I {...p}><path d="M18 6 6 18M6 6l12 12" /></I>
+export const Ban = (p: P) => <I {...p}><circle cx="12" cy="12" r="9" /><path d="m5.7 5.7 12.6 12.6" /></I>

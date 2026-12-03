@@ -3,7 +3,7 @@
 // global, seções recolhíveis e prévia ao vivo da página pública.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle, ArrowDown, ArrowUp, Bell, Check, ChevronDown, ChevronsDownUp,
+  AlertCircle, ArrowDown, ArrowUp, Ban, Bell, Check, ChevronDown, ChevronsDownUp,
   ChevronsUpDown, Copy, Crosshair, Eye, EyeOff, ImageIcon,
   Keyboard, Layers, ListChecks, Loader2, MessageCircle, MonitorPlay, Palette, Plus, Search, Settings2,
   Shield, Sparkles, Star, Trash2, Upload, X,
@@ -479,7 +479,7 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
     {
       id: "qual-criterios", cat: "qualificacao", icon: Star, title: "Critérios de qualificação",
       desc: "Quais respostas fazem um lead ser qualificado",
-      kw: "qualificacao qualificado criterio regra lead bom mql pontuacao score orcamento",
+      kw: "qualificacao qualificado criterio regra lead bom mql pontuacao score orcamento desqualificar desqualificatoria eliminatoria",
       body: <QualCriteria q={d.qualification} onChange={(v) => set("qualification", v)} fields={fields} />,
     },
     {
@@ -495,7 +495,8 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
       desc: "Qualificado vai para o WhatsApp na hora; não qualificado pode ficar só na tela final",
       kw: "whatsapp redirecionar bloquear barrar nao qualificado desqualificado destino tela final confirmacao linha comercial",
       body: <QualRouting q={d.qualification} onChange={(v) => set("qualification", v)}
-        settings={d.settings} onSettings={setCfg} notifySet={!!d.whatsapp_notify.trim()} />,
+        settings={d.settings} onSettings={setCfg} notifySet={!!d.whatsapp_notify.trim()}
+        hasDisqualify={fields.some((f) => (f.disqualify || []).length > 0)} />,
     },
     {
       id: "qual-simulacao", cat: "qualificacao", icon: Sparkles, title: "Testar e melhorar",
@@ -1074,6 +1075,7 @@ function FieldCard({ f, index, total, onPatch, onMove, onRemove, onDuplicate }: 
             const type = e.target.value as LeadFormFieldType;
             onPatch({
               type, options: OPTION_TYPES.includes(type) ? f.options : [],
+              disqualify: OPTION_TYPES.includes(type) ? f.disqualify : [],
               ...(type === "info" ? { required: false } : info ? { required: true } : {}),
             });
             if (OPTION_TYPES.includes(type)) setOpen(true);
@@ -1121,9 +1123,15 @@ function FieldCard({ f, index, total, onPatch, onMove, onRemove, onDuplicate }: 
             className={`${INPUT} mt-1 min-h-[70px] resize-y font-mono text-xs`}
             value={f.options.join("\n")}
             placeholder={"Sim\nNão\nAinda não sei"}
-            onChange={(e) => onPatch({ options: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
+            onChange={(e) => {
+              const options = e.target.value.split("\n").map((s) => s.trim()).filter(Boolean);
+              onPatch({ options, disqualify: (f.disqualify || []).filter((o) => options.includes(o)) });
+            }} />
           {f.options.length < 2 && (
             <p className="mt-1 text-[11px] text-red-300">Escreva pelo menos 2 opções.</p>
+          )}
+          {f.options.length > 0 && (
+            <DisqualifyPicker f={f} onPatch={onPatch} />
           )}
         </div>
       )}
@@ -1142,6 +1150,43 @@ function FieldCard({ f, index, total, onPatch, onMove, onRemove, onDuplicate }: 
               onChange={(e) => onPatch({ help: e.target.value })} />
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------- opções desqualificatórias ------------------------
+/** Marca as opções que desqualificam na hora: quem escolher uma delas sai como
+ *  não qualificado, sem passar pelas regras, e não vai pro WhatsApp da linha. */
+function DisqualifyPicker({ f, onPatch }: { f: LeadFormField; onPatch: (patch: Partial<LeadFormField>) => void }) {
+  const marked = f.disqualify || [];
+  const all = marked.length > 0 && marked.length >= f.options.length;
+  return (
+    <div className="mt-2 rounded-lg border border-ink-800 bg-ink-950/60 p-2">
+      <p className="flex items-center gap-1 text-[11px] font-medium text-ink-400">
+        <Ban className="size-3" /> Desqualifica quem marcar
+        <span className="font-normal text-ink-500">— opcional</span>
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {f.options.map((o) => {
+          const on = marked.includes(o);
+          return (
+            <button key={o} type="button"
+              title={on ? "Quem escolher esta opção sai desqualificado" : "Marcar como desqualificatória"}
+              onClick={() => onPatch({ disqualify: on ? marked.filter((x) => x !== o) : [...marked, o] })}
+              className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                on ? "border-red-400/60 bg-red-500/15 text-red-300 line-through decoration-red-400/60"
+                  : "border-ink-700 text-ink-400 hover:bg-white/5"}`}>
+              {on && <Ban className="mr-1 inline size-3 align-[-2px]" />}{o}
+            </button>
+          );
+        })}
+      </div>
+      {marked.length > 0 && (
+        <p className={`mt-1.5 text-[11px] ${all ? "text-amber-300" : "text-ink-500"}`}>
+          {all ? "Todas as opções desqualificam: ninguém passa nesta pergunta."
+            : "Quem escolher uma opção riscada sai desqualificado na hora, mesmo cumprindo as regras, e não é levado ao WhatsApp da linha."}
+        </p>
       )}
     </div>
   );

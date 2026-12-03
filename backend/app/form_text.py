@@ -45,6 +45,8 @@ _MULTI_HINT = re.compile(
 )
 _OPCOES_INLINE = re.compile(r"^(.*?)\s*(?:op[cç][oõ]es|alternativas)\s*:\s*(.+)$", re.IGNORECASE)
 _PAREN_FIM = re.compile(r"^(.*?)\s*\(([^()]*[/|;][^()]*)\)\s*[?:]?\s*$")
+# opcao que desqualifica: "- Ainda nao tenho orcamento (desqualifica)" ou com ❌ / ⛔ / 🚫
+_DESQ = re.compile(r"\s*(?:[(\[]\s*desqualific\w*\s*[)\]]|❌|⛔|🚫)\s*", re.IGNORECASE)
 _TITULO = re.compile(r"^\s*(?:t[ií]tulo|headline)\s*:\s*(.+)$", re.IGNORECASE)
 
 
@@ -127,14 +129,39 @@ def parse_questions(text: str) -> dict:
         label = re.sub(r"\s{2,}", " ", label).strip()
         if not label:
             continue
-        opts = list(dict.fromkeys(o[:100] for o in c["options"] if o))
+        opts, desq = split_disqualify(c["options"])
         if len(opts) >= 2:
             ftype = "multi" if c["_multi"] else ("select" if len(opts) > 6 else "choice")
         else:
-            ftype, opts = guess_type(label), []
+            ftype, opts, desq = guess_type(label), [], []
         fields.append({"label": label[:200], "type": ftype, "required": c["required"],
-                       "options": opts, "placeholder": "", "help": ""})
+                       "options": opts, "disqualify": desq, "placeholder": "", "help": ""})
     return {"headline": headline, "fields": fields}
+
+
+def split_disqualify(options: list[str]) -> tuple[list[str], list[str]]:
+    """Tira a marca de desqualificacao das opcoes: (opcoes limpas, as marcadas)."""
+    opts, desq = [], []
+    for o in options:
+        limpa = _DESQ.sub(" ", o).strip()[:100]
+        if not limpa or limpa in opts:
+            continue
+        opts.append(limpa)
+        if _DESQ.search(o):
+            desq.append(limpa)
+    return opts, desq
+
+
+def carry_disqualify(ai_fields: list[dict], regra_fields: list[dict]) -> list[dict]:
+    """A IA pode perder a marca de desqualificacao: vale a leitura por regra,
+    casando as perguntas pela ordem e as opcoes pelo texto."""
+    perguntas = [f for f in ai_fields if isinstance(f, dict) and f.get("type") != forms.CONTENT_TYPE]
+    for f, r in zip(perguntas, regra_fields):
+        opts, desq = split_disqualify(f.get("options") or [])
+        f["options"] = opts
+        marcadas = {o.lower() for o in desq + (r.get("disqualify") or []) + (f.get("disqualify") or [])}
+        f["disqualify"] = [o for o in opts if o.lower() in marcadas]
+    return ai_fields
 
 
 def ensure_contact(fields: list[dict]) -> list[dict]:
@@ -178,6 +205,8 @@ def _prompt(text: str, brief: str, tom: str, educar: bool = False) -> str:
         "- `required` é true, a não ser que a pergunta diga opcional.\n"
         "- `placeholder` curto quando ajudar; `help` só se a pergunta precisar de contexto.\n"
         "- Tire do texto da pergunta as marcações (opcional, marque quantos quiser, *).\n"
+        "- Opção marcada com (desqualifica), ❌, ⛔ ou 🚫 desqualifica o lead: tire a marca "
+        "do texto da opção e repita a opção, igual, em `disqualify` da pergunta.\n"
         "- Se houver uma linha \"Título:\", use-a como headline e não como pergunta.\n"
         + (form_ai.REGRA_EDUCAR.replace("entre as perguntas", "entre as perguntas do usuário, sem mudar nenhuma delas")
            if educar else form_ai.REGRA_SO_PERGUNTAS)
@@ -185,7 +214,7 @@ def _prompt(text: str, brief: str, tom: str, educar: bool = False) -> str:
         "(1 frase de apoio) e thank_you (mensagem após o envio) combinando com as perguntas.\n"
         "\nResponda APENAS este JSON, sem texto fora dele:\n"
         '{"title":"","headline":"","description":"","thank_you":"",'
-        '"fields":[{"label":"","type":"","required":true,"options":[],"placeholder":"","help":"","content":""}]}'
+        '"fields":[{"label":"","type":"","required":true,"options":[],"disqualify":[],"placeholder":"","help":"","content":""}]}'
     )
 
 
@@ -193,7 +222,7 @@ async def _ai_draft(text: str, brief: str, tom: str, minimo: int, educar: bool =
     obj = form_ai._parse_json_object(await form_ai.generate_text(_prompt(text, brief, tom, educar), SYSTEM))
     if not obj or not isinstance(obj.get("fields"), list) or not obj["fields"]:
         raise ValueError("resposta da IA sem perguntas utilizáveis")
-    fields = forms.clean_fields(obj["fields"])
+    fields = forms.clean_fields(carry_disqualify(list(obj["fields"]), parse_questions(text)["fields"]))
     # a IA nao pode sumir com pergunta do usuario: se encolheu, vale a regra
     if len([f for f in fields if f["type"] != forms.CONTENT_TYPE]) < minimo:
         raise ValueError("a IA descartou perguntas")

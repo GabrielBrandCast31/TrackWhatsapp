@@ -86,6 +86,15 @@ def parser():
     check("'como te chamar' conta como nome", len(chamar) == 2 and chamar[0]["label"] == "Como posso te chamar?", chamar)
     check("texto vazio -> nada", form_text.parse_questions("  \n \n")["fields"] == [])
 
+    q = form_text.parse_questions("Tem orçamento?\n- Sim\n- Ainda não (desqualifica)\n"
+                                  "Tem CNPJ? (Sim / Não ❌)")["fields"]
+    check("opção com (desqualifica)", q[0]["options"] == ["Sim", "Ainda não"] and q[0]["disqualify"] == ["Ainda não"], q[0])
+    check("opção inline com ❌", q[1]["options"] == ["Sim", "Não"] and q[1]["disqualify"] == ["Não"], q[1])
+    ia = form_text.carry_disqualify([{"label": "Tem orçamento?", "type": "choice", "options": ["Sim", "Ainda não"]},
+                                     {"label": "CNPJ", "type": "choice", "options": ["Sim", "Não ⛔"]}], q)
+    check("IA perdeu a marca: vale a leitura por regra",
+          ia[0]["disqualify"] == ["Ainda não"] and ia[1]["options"] == ["Sim", "Não"] and ia[1]["disqualify"] == ["Não"], ia)
+
 
 async def rota():
     print("rota /api/forms/ai-from-text")

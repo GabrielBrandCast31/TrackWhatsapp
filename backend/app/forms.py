@@ -145,6 +145,10 @@ def clean_fields(fields) -> list[dict]:
             "options": [str(o).strip()[:100] for o in (f.get("options") or []) if str(o).strip()][:20]
             if ftype in OPTION_TYPES else [],
         }
+        if item["options"]:
+            # opcoes desqualificatorias: quem marca uma delas sai desqualificado na hora
+            marked = {str(o).strip()[:100] for o in (f.get("disqualify") or []) if str(o).strip()}
+            item["disqualify"] = [o for o in item["options"] if o in marked]
         if ftype == CONTENT_TYPE:
             media = str(f.get("media_url") or "").strip()[:500]
             item["required"] = False
@@ -423,7 +427,8 @@ def public_payload(form: LeadForm, number: WaNumber | None, pixel_id: str | None
         "slug": form.slug,
         "headline": form.headline or form.title,
         "description": form.description or "",
-        "fields": clean_fields(form.fields),
+        # sem as opcoes desqualificatorias: o lead nao precisa saber qual resposta barra
+        "fields": [{k: v for k, v in f.items() if k != "disqualify"} for f in clean_fields(form.fields)],
         "theme": clean_theme(form.theme),
         "thank_you": form.thank_you or THANK_YOU,
         "pixel_id": (form.pixel_id or "") if pixel_id is None else pixel_id,
@@ -631,7 +636,7 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
 
     # lead barrado: nao vai pro WhatsApp nem pro redirecionamento padrao (que pode
     # ser um wa.me) — fica na tela final dele, com destino proprio se houver
-    blocked = whatsapp_blocked(qcfg, response.qualified)
+    blocked = whatsapp_blocked(qcfg, response.qualified, response.qualification)
     whatsapp = None
     if settings["whatsapp_redirect"] and not blocked:
         target = settings["whatsapp_phone"] or line_phone(number)
@@ -650,9 +655,12 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
     }
 
 
-def whatsapp_blocked(qcfg: dict, qualified: bool | None) -> bool:
-    """O formulario so deixa o qualificado ir pro WhatsApp e este nao qualificou.
-    Sem classificacao (None) ninguem e barrado."""
+def whatsapp_blocked(qcfg: dict, qualified: bool | None, verdict: dict | None = None) -> bool:
+    """O lead nao vai pro WhatsApp da linha: marcou uma opcao desqualificatoria
+    (sempre barra), ou o formulario so deixa o qualificado ir e este nao
+    qualificou. Sem classificacao (None) ninguem e barrado."""
+    if qualified is False and (verdict or {}).get("disqualified_by"):
+        return True
     return bool(qcfg["enabled"] and qcfg["whatsapp_only_qualified"] and qualified is False)
 
 
@@ -683,13 +691,15 @@ async def _after_submit(form_id, response_id, clean, labels, nome, phone, email,
         response = await session.get(FormResponse, response_id)
         qcfg = ql.clean_config(form.qualification)
         qualified = response.qualified if response is not None else None
-        blocked = whatsapp_blocked(qcfg, qualified)
-        skip_notify = qcfg["enabled"] and qcfg["notify_only_qualified"] and qualified is False
+        verdict = response.qualification if response is not None else None
+        blocked = whatsapp_blocked(qcfg, qualified, verdict)
+        disq = ql.disqualified_text(clean_fields(form.fields), verdict, clean)
+        skip_notify = qcfg["notify_only_qualified"] and qualified is False and (qcfg["enabled"] or bool(disq))
         if form.whatsapp_notify and number is not None and not skip_notify:
             try:
                 await send_notify(
                     session, number, form.whatsapp_notify,
-                    notify_text(form.title, resumo, qualified=qualified, blocked=blocked),
+                    notify_text(form.title, resumo, qualified=qualified, blocked=blocked, disqualified=disq),
                 )
             except Exception as exc:  # noqa: BLE001
                 log.warning("formulario %s: aviso no WhatsApp falhou: %s", form.id, exc)
@@ -786,10 +796,13 @@ async def send_first_contact(form_id: int, response_id: int, phone: str, nome: s
 
 def notify_text(
     title: str, resumo: str, test: bool = False, qualified: bool | None = None, blocked: bool = False,
+    disqualified: str = "",
 ) -> str:
     if test:
         return f"🧪 *Teste de aviso — formulário \"{title}\"*\n\nAssim chega o aviso de cada nova resposta:\n\n{resumo}"
     tag = {True: "\n✅ *Lead qualificado*", False: "\n⚪ Não qualificado pelos critérios"}.get(qualified, "")
+    if disqualified and qualified is False:
+        tag = f"\n⛔ *Desqualificado* — {disqualified}"
     if blocked:
         tag += "\n🚫 Não foi levado ao WhatsApp da linha"
     return f"🔥 *Novo lead no formulário \"{title}\"!*{tag}\n\n{resumo}"
@@ -957,7 +970,7 @@ async def send_qualified_event(session: AsyncSession, form: LeadForm, response: 
 def _apply_verdict(response: FormResponse, verdict: dict, now: datetime) -> None:
     response.qualified = verdict["qualified"]
     response.qualified_source = "auto" if verdict["qualified"] is not None else None
-    response.qualification = {k: verdict[k] for k in ("score", "matched", "failed")}
+    response.qualification = {k: verdict[k] for k in ("score", "matched", "failed", "disqualified_by")}
     response.qualified_at = now
 
 
