@@ -12,6 +12,7 @@ import {
   type CrmStage,
   type WaNumber,
 } from '../api'
+import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { SourceTag } from '../LeadSource'
 import { Badge, Banner, Button, Card, Empty, Field, Input, Select, Toggle } from '../ui'
 import {
@@ -94,7 +95,7 @@ function ReplyUnavailable() {
   )
 }
 
-function Thread({ detail }: { detail: CrmContactDetail }) {
+function Thread({ detail, focusId = null }: { detail: CrmContactDetail; focusId?: number | null }) {
   if (detail.messages.length === 0) {
     return (
       <div className="mx-auto my-6 max-w-sm rounded-lg bg-chat-header/90 px-3 py-2 text-center text-xs text-chat-muted">
@@ -102,7 +103,7 @@ function Thread({ detail }: { detail: CrmContactDetail }) {
       </div>
     )
   }
-  return <ChatThread detail={detail} />
+  return <ChatThread detail={detail} focusId={focusId} />
 }
 
 /* -------------------------------------------------------------------------- */
@@ -115,14 +116,16 @@ function ChatWindow({
   liveTick,
   onChanged,
   onBack,
+  focusId = null,
 }: {
   contactId: number
   numberId: number
   liveTick: number
   onChanged: () => Promise<void>
   onBack: () => void
+  focusId?: number | null
 }) {
-  const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged)
+  const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged, focusId)
   const [info, setInfo] = useState(() => window.matchMedia?.('(min-width: 1280px)').matches ?? false)
   const scroller = useStickToBottom(detail?.messages.length ?? 0, contactId)
 
@@ -172,7 +175,7 @@ function ChatWindow({
         </header>
 
         <div ref={scroller} className="wa-wallpaper min-h-0 flex-1 overflow-y-auto">
-          <Thread detail={detail} />
+          <Thread detail={detail} focusId={focusId} />
         </div>
         <ReplyUnavailable />
       </div>
@@ -289,6 +292,7 @@ function Conversas({
   sourceFilter,
   setSourceFilter,
   overview,
+  multiLine = false,
 }: {
   rows: CrmContact[]
   selectedId: number | null
@@ -301,8 +305,16 @@ function Conversas({
   sourceFilter: string
   setSourceFilter: (v: string) => void
   overview: CampaignOverview | null
+  multiLine?: boolean
 }) {
   const [chip, setChip] = useState<Chip>('all')
+  const [searchMode, setSearchMode] = useState<SearchMode>('palavra')
+  const [focus, setFocus] = useState<number | null>(null)
+  const searching = q.trim().length > 0
+  const open = (id: number | null, messageId: number | null = null) => {
+    setFocus(messageId)
+    onOpen(id)
+  }
   const shown = rows.filter((c) => {
     if (chip === 'unread') return c.unread_count > 0
     if (chip === 'ads') return c.source.channel === 'meta_ads' || c.source.channel === 'google_ads'
@@ -326,10 +338,17 @@ function Conversas({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Pesquisar nome, telefone ou mensagem"
+              placeholder={searchMode === 'ia' ? 'Pergunte à IA sobre as conversas…' : 'Pesquisar em todas as conversas'}
               className="h-9 w-full bg-transparent text-sm text-chat-text placeholder:text-chat-muted focus:outline-none"
             />
+            {searching && (
+              <button type="button" onClick={() => setQ('')} title="Limpar busca" className="text-chat-muted hover:text-chat-text">
+                ✕
+              </button>
+            )}
           </div>
+          {!searching && (
+          <>
           <div className="flex flex-wrap items-center gap-1.5">
             {CHIPS.map((c) => (
               <button
@@ -345,13 +364,18 @@ function Conversas({
             ))}
           </div>
           <SourceSelect value={sourceFilter} onChange={setSourceFilter} overview={overview} dark />
+          </>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {shown.length === 0 ? (
+          {searching ? (
+            <CrmSearchPanel q={q} numberId={numberId} multiLine={multiLine} mode={searchMode} setMode={setSearchMode}
+              onOpen={(cid, mid) => open(cid, mid)} />
+          ) : shown.length === 0 ? (
             <p className="px-4 py-10 text-center text-xs text-chat-muted">Nenhuma conversa com esses filtros.</p>
           ) : (
             shown.map((c) => (
-              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => onOpen(c.id)} />
+              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => open(c.id)} />
             ))
           )}
         </div>
@@ -365,7 +389,8 @@ function Conversas({
             numberId={numberId}
             liveTick={liveTick}
             onChanged={onChanged}
-            onBack={() => onOpen(null)}
+            onBack={() => open(null)}
+            focusId={focus}
           />
         ) : (
           <div className="wa-wallpaper flex flex-1 flex-col items-center justify-center gap-3 border-b-[6px] border-wa-600 px-6 text-center">
@@ -636,6 +661,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
           sourceFilter={filters.source}
           setSourceFilter={setSource}
           overview={overview}
+          multiLine={(lines?.length ?? 0) > 1}
         />
       )}
 

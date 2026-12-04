@@ -22,6 +22,8 @@ import { ContactFormAnswers } from '../forms/ContactFormAnswers'
 import EventPicker, { customEventError } from '../EventPicker'
 import { ContactJourney } from '../JourneyView'
 import { ChannelIcon, ObjectiveChip, SourceDetails, SourceTag } from '../LeadSource'
+import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
+import { MessageMedia } from '../MessageMedia'
 import { MessagePayloadToggle } from '../MessagePayload'
 import { useNumber } from '../numberContext'
 import {
@@ -291,13 +293,15 @@ function matchesSource(source: LeadSource, filter: string) {
 /* -------------------------------------------------------------------------- */
 
 /** Carrega a conversa, relê a cada mudança no servidor e marca como lida. */
-function useContactDetail(contactId: number, liveTick: number, onChanged: () => Promise<void>) {
+function useContactDetail(
+  contactId: number, liveTick: number, onChanged: () => Promise<void>, focusId: number | null = null,
+) {
   const [detail, setDetail] = useState<CrmContactDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    setDetail(await crmApi.contact(contactId))
-  }, [contactId])
+    setDetail(await crmApi.contact(contactId, focusId))
+  }, [contactId, focusId])
 
   useEffect(() => {
     setDetail(null)
@@ -570,9 +574,27 @@ type Pending = { key: number; text: string }
 
 /** A conversa em bolhas, como no WhatsApp: separador por dia, bolha do cliente à
  *  esquerda, do atendente à direita, e o anúncio de origem no topo. */
-function ChatThread({ detail, pending = [] }: { detail: CrmContactDetail; pending?: Pending[] }) {
+function ChatThread({ detail, pending = [], focusId = null }: {
+  detail: CrmContactDetail; pending?: Pending[]
+  /** mensagem aberta pela busca: rola até ela e pisca */
+  focusId?: number | null
+}) {
   const src = detail.source
   const messages = detail.messages
+  const [flash, setFlash] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (!focusId) return
+    // depois do "gruda no fim" da janela, que roda em seguida a este efeito
+    const t = window.setTimeout(() => {
+      const el = document.getElementById(`msg-${focusId}`)
+      if (!el) return
+      el.scrollIntoView({ block: 'center' })
+      setFlash(focusId)
+      window.setTimeout(() => setFlash(null), 2200)
+    }, 80)
+    return () => window.clearTimeout(t)
+  }, [focusId, detail.id, messages.length > 0])
 
   return (
     <div className="flex flex-col gap-0.5 px-[4%] py-3">
@@ -601,6 +623,9 @@ function ChatThread({ detail, pending = [] }: { detail: CrmContactDetail; pendin
         const { text: shown, ref } = stripJourneyRef(m.body)
         const body = preview(shown, m.type)
         const isMedia = !m.body || /^\[\w+\]$/.test(m.body.trim())
+        const media = m.media
+        // com a mídia na bolha, o texto só aparece se for legenda de verdade
+        const caption = media ? (isMedia ? '' : body) : body
         return (
           <div key={m.id} className="contents">
             {newDay && (
@@ -610,11 +635,12 @@ function ChatThread({ detail, pending = [] }: { detail: CrmContactDetail; pendin
                 </span>
               </div>
             )}
-            <div className={`flex ${out ? 'justify-end' : 'justify-start'} ${first ? 'mt-1.5' : ''}`}>
+            <div id={`msg-${m.id}`} className={`flex ${out ? 'justify-end' : 'justify-start'} ${first ? 'mt-1.5' : ''}`}>
               <div
-                className={`relative max-w-[78%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[13.5px] leading-snug text-chat-text shadow-sm sm:max-w-[65%] ${
+                className={`relative max-w-[78%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[13.5px] leading-snug text-chat-text shadow-sm transition-shadow sm:max-w-[65%] ${
                   out ? 'bg-chat-out' : 'bg-chat-in'
-                } ${first ? (out ? 'rounded-tr-none' : 'rounded-tl-none') : ''}`}
+                } ${first ? (out ? 'rounded-tr-none' : 'rounded-tl-none') : ''} ${
+                  flash === m.id ? 'ring-2 ring-amber-300' : ''}`}
               >
                 {first && (
                   // o "rabinho" da bolha, só na primeira de cada sequência
@@ -624,8 +650,9 @@ function ChatThread({ detail, pending = [] }: { detail: CrmContactDetail; pendin
                     style={{ clipPath: out ? 'polygon(0 0, 100% 0, 0 100%)' : 'polygon(0 0, 100% 0, 100% 100%)' }}
                   />
                 )}
-                <p className={`whitespace-pre-wrap break-words ${isMedia ? 'italic text-chat-muted' : ''}`}>
-                  {body}
+                {media && <MessageMedia id={m.id} media={media} />}
+                <p className={`whitespace-pre-wrap break-words ${isMedia && !media ? 'italic text-chat-muted' : ''}`}>
+                  {caption}
                   {/* reserva o espaço da hora na última linha, como o WhatsApp faz */}
                   <span className={`inline-block ${m.has_payload !== false ? 'w-24' : 'w-12'}`} />
                 </p>
@@ -924,14 +951,17 @@ function ChatWindow({
   liveTick,
   onChanged,
   onBack,
+  focusId = null,
 }: {
   contactId: number
   numberId?: number
   liveTick: number
   onChanged: () => Promise<void>
   onBack: () => void
+  /** mensagem escolhida na busca */
+  focusId?: number | null
 }) {
-  const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged)
+  const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged, focusId)
   const { pending, add } = usePending(detail, load)
   const [info, setInfo] = useState(() => window.matchMedia?.('(min-width: 1280px)').matches ?? false)
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null)
@@ -996,7 +1026,7 @@ function ChatWindow({
         </header>
 
         <div ref={scroller} className="wa-wallpaper min-h-0 flex-1 overflow-y-auto">
-          <ChatThread detail={detail} pending={pending} />
+          <ChatThread detail={detail} pending={pending} focusId={focusId} />
         </div>
 
         {toast && (
@@ -1056,6 +1086,7 @@ function Conversas({
   sourceFilter,
   setSourceFilter,
   overview,
+  multiLine = false,
 }: {
   rows: CrmContact[]
   selectedId: number | null
@@ -1068,8 +1099,16 @@ function Conversas({
   sourceFilter: string
   setSourceFilter: (v: string) => void
   overview: CampaignOverview | null
+  multiLine?: boolean
 }) {
   const [chip, setChip] = useState<Chip>('all')
+  const [searchMode, setSearchMode] = useState<SearchMode>('palavra')
+  const [focus, setFocus] = useState<number | null>(null)
+  const searching = q.trim().length > 0
+  const open = (id: number | null, messageId: number | null = null) => {
+    setFocus(messageId)
+    onOpen(id)
+  }
   const shown = rows.filter((c) => {
     if (chip === 'unread') return c.unread_count > 0
     if (chip === 'ads') return c.source.channel === 'meta_ads' || c.source.channel === 'google_ads'
@@ -1093,10 +1132,17 @@ function Conversas({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Pesquisar nome, telefone ou mensagem"
+              placeholder={searchMode === 'ia' ? 'Pergunte à IA sobre as conversas…' : 'Pesquisar em todas as conversas'}
               className="h-9 w-full bg-transparent text-sm text-chat-text placeholder:text-chat-muted focus:outline-none"
             />
+            {searching && (
+              <button type="button" onClick={() => setQ('')} title="Limpar busca" className="text-chat-muted hover:text-chat-text">
+                ✕
+              </button>
+            )}
           </div>
+          {!searching && (
+          <>
           <div className="flex flex-wrap items-center gap-1.5">
             {CHIPS.map((c) => (
               <button
@@ -1112,13 +1158,18 @@ function Conversas({
             ))}
           </div>
           <SourceSelect value={sourceFilter} onChange={setSourceFilter} overview={overview} dark />
+          </>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {shown.length === 0 ? (
+          {searching ? (
+            <CrmSearchPanel q={q} numberId={numberId} multiLine={multiLine} mode={searchMode} setMode={setSearchMode}
+              onOpen={(cid, mid) => open(cid, mid)} />
+          ) : shown.length === 0 ? (
             <p className="px-4 py-10 text-center text-xs text-chat-muted">Nenhuma conversa com esses filtros.</p>
           ) : (
             shown.map((c) => (
-              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => onOpen(c.id)} />
+              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => open(c.id)} />
             ))
           )}
         </div>
@@ -1132,7 +1183,8 @@ function Conversas({
             numberId={numberId}
             liveTick={liveTick}
             onChanged={onChanged}
-            onBack={() => onOpen(null)}
+            onBack={() => open(null)}
+            focusId={focus}
           />
         ) : (
           <div className="wa-wallpaper flex flex-1 flex-col items-center justify-center gap-3 border-b-[6px] border-wa-600 px-6 text-center">
@@ -1827,6 +1879,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
           sourceFilter={filters.source}
           setSourceFilter={setSource}
           overview={overview}
+          multiLine={numbers.length > 1}
         />
       )}
 

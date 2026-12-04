@@ -160,6 +160,28 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+/** Arquivo de uma rota autenticada como blob (foto/áudio do CRM): `<img src>`
+ *  e `<audio src>` não mandam o Bearer. Erro vem com o `detail` do servidor. */
+export async function fetchBlob(path: string): Promise<Blob> {
+  let res = await send(path)
+  if (res.status === 401 && (await renew())) res = await send(path)
+  if (!res.ok) {
+    if (res.status === 401) {
+      session.clear()
+      onLogout?.()
+    }
+    let detail = `HTTP ${res.status}`
+    try {
+      const body = await res.json()
+      if (body && typeof body === 'object' && 'detail' in body) detail = String(body.detail)
+    } catch {
+      // corpo não é JSON: fica o status
+    }
+    throw new ApiError(detail)
+  }
+  return res.blob()
+}
+
 /** Download de arquivo (CSV) numa rota autenticada: `<a href>` não manda o
  *  Bearer, então busca com token e entrega o blob pro navegador. */
 export async function download(path: string, filename: string): Promise<void> {
@@ -680,6 +702,41 @@ export type CrmMessage = {
   wamid?: string | null
   /** tem payload cru guardado — o botão "payload" da conversa busca sob demanda */
   has_payload?: boolean
+  /** foto, áudio, vídeo, figurinha ou documento: o arquivo vem de `crmApi.mediaUrl` */
+  media?: CrmMedia | null
+}
+
+export type CrmMedia = {
+  kind: 'image' | 'audio' | 'video' | 'sticker' | 'document'
+  mimetype: string
+  caption: string
+  filename: string
+  seconds: number | null
+  /** áudio gravado no app (mensagem de voz), não um arquivo enviado */
+  voice: boolean
+  /** miniatura borrada em base64 (jpeg) que o WhatsApp manda junto */
+  thumb: string | null
+}
+
+/** Resultado da busca por palavra-chave, como a do WhatsApp Web. */
+export type CrmSearchResult = {
+  q: string
+  contacts: CrmContact[]
+  messages: { id: number; contact_id: number; direction: string; sent_at: string; snippet: string }[]
+  message_contacts: CrmContact[]
+}
+
+export type CrmAiSearchResult = {
+  answer: string
+  terms: string[]
+  /** 'ia' = a IA leu as conversas; 'palavras' = IA indisponível, busca pelas palavras */
+  source: 'ia' | 'palavras'
+  ai_error: string | null
+  results: {
+    contact: CrmContact
+    reason: string
+    messages: { id: number; direction: string; sent_at: string; text: string }[]
+  }[]
 }
 
 /** O que chegou de verdade numa mensagem: o objeto cru e o POST inteiro do webhook.
@@ -765,7 +822,15 @@ export const crmApi = {
     request<CrmContact[]>(`/api/crm/contacts${qs(filters as Record<string, unknown>)}`),
   pipeline: (numberId?: number) =>
     request<CrmPipeline>(`/api/crm/pipeline${qs({ number_id: numberId })}`),
-  contact: (id: number) => request<CrmContactDetail>(`/api/crm/contacts/${id}`),
+  contact: (id: number, focus?: number | null) =>
+    request<CrmContactDetail>(`/api/crm/contacts/${id}${qs({ focus: focus ?? undefined })}`),
+  search: (q: string, numberId?: number) =>
+    request<CrmSearchResult>(`/api/crm/search${qs({ q, number_id: numberId })}`),
+  searchAi: (question: string, numberId?: number) =>
+    request<CrmAiSearchResult>('/api/crm/search/ai', {
+      method: 'POST',
+      body: JSON.stringify({ question, number_id: numberId ?? null }),
+    }),
   patch: (id: number, patch: Record<string, unknown>) =>
     request<CrmContact>(`/api/crm/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   sync: (numberId: number) =>

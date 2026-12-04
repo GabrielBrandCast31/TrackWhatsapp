@@ -11,7 +11,7 @@ MESMOS endpoints: o que muda e a ordenacao e o que cada uma pede de detalhe.
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,8 @@ from app import campaigns as campaigns_service
 from app import funnel as funnel_service
 from app import journey as journey_service
 from app import crm as crm_service
+from app import crm_search
+from app import media as media_service
 from app import numbers as numbers_service
 from app import settings_store
 from app.db import get_session
@@ -423,7 +425,11 @@ async def activity(
 
 
 @router.get("/contacts/{contact_id}")
-async def get_contact(contact_id: int, session: AsyncSession = Depends(get_session)):
+async def get_contact(
+    contact_id: int,
+    session: AsyncSession = Depends(get_session),
+    focus: int | None = Query(default=None, description="mensagem que a busca quer mostrar"),
+):
     contact = await session.get(Contact, contact_id)
     access.ensure_contact(contact)
 
@@ -439,6 +445,23 @@ async def get_contact(contact_id: int, session: AsyncSession = Depends(get_sessi
         .scalars()
         .all()
     )
+    if isinstance(focus, int) and all(m.id != focus for m in msgs):
+        # resultado da busca fora da janela carregada: a conversa abre em volta dele
+        target = await session.get(Message, focus)
+        if target is not None and target.contact_id == contact_id:
+            before = (
+                await session.execute(
+                    select(Message).where(Message.contact_id == contact_id, Message.sent_at < target.sent_at)
+                    .order_by(desc(Message.sent_at)).limit(150)
+                )
+            ).scalars().all()
+            after = (
+                await session.execute(
+                    select(Message).where(Message.contact_id == contact_id, Message.sent_at >= target.sent_at)
+                    .order_by(Message.sent_at).limit(150)
+                )
+            ).scalars().all()
+            msgs = [*reversed(before), *after]
 
     app_before = contact.ad_source_app
     if not contact.ctwa_clid or (contact.source_id and not contact.ad_source_app):
@@ -488,6 +511,9 @@ async def get_contact(contact_id: int, session: AsyncSession = Depends(get_sessi
                 # miniatura em base64, e 300 mensagens dessas travariam a tela.
                 # Quem quiser ver pede a mensagem especifica em /messages/{id}/payload.
                 "has_payload": bool(m.raw) or m.webhook_log_id is not None,
+                # foto/audio/video: o envelope (tipo, duracao, miniatura); o arquivo
+                # vem sob demanda em /messages/{id}/media
+                "media": media_service.info(m.msg_type, m.raw or {}),
             }
             for m in msgs
         ],
@@ -546,6 +572,64 @@ async def message_payload(message_id: int, session: AsyncSession = Depends(get_s
             "wa_number_id": log_row.wa_number_id,
             "payload": log_row.payload,
         },
+    }
+
+
+@router.get("/messages/{message_id}/media")
+async def message_media(message_id: int, session: AsyncSession = Depends(get_session)):
+    """O arquivo da foto, audio, video ou documento dessa mensagem."""
+    message = await session.get(Message, message_id)
+    contact = await session.get(Contact, message.contact_id) if message is not None else None
+    if message is None or contact is None or not access.can_see(contact.wa_number_id):
+        raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+    number = await session.get(WaNumber, contact.wa_number_id) if contact.wa_number_id else None
+    if number is None:
+        raise HTTPException(status_code=400, detail="Conversa sem linha: não sei onde buscar o arquivo.")
+    try:
+        data, mime = await media_service.fetch(
+            message.id, number.channel or "evolution", await _cfg(session, number), message.msg_type, message.raw or {}
+        )
+    except media_service.MediaError as exc:
+        raise HTTPException(status_code=422, detail=f"Não consegui abrir o arquivo: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        log.warning("midia da mensagem %s falhou: %s", message_id, exc)
+        raise HTTPException(status_code=502, detail="Não consegui buscar o arquivo agora — tente de novo.") from exc
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/search")
+async def search(
+    q: str = Query(min_length=1, max_length=200),
+    number_id: int | None = Query(default=None, description="vazio = todas as linhas do usuário"),
+    session: AsyncSession = Depends(get_session),
+):
+    """Busca como a do WhatsApp Web: conversas e mensagens com o texto, em todas as campanhas."""
+    found = await crm_search.keyword(session, q, number_id)
+    contacts = await _serialize_many(session, found["contacts"])
+    others = await _serialize_many(session, found.get("message_contacts") or [])
+    return {"q": found["q"], "contacts": contacts, "messages": found["messages"],
+            "message_contacts": others}
+
+
+class AiSearchIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    number_id: int | None = None
+
+
+@router.post("/search/ai")
+async def search_ai(payload: AiSearchIn, session: AsyncSession = Depends(get_session)):
+    """Pergunta em linguagem natural sobre as conversas; a IA aponta quais respondem."""
+    try:
+        found = await crm_search.ai(session, payload.question, payload.number_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    serialized = await _serialize_many(session, [r["contact"] for r in found["results"]])
+    return {
+        **{k: found[k] for k in ("answer", "terms", "source", "ai_error")},
+        "results": [
+            {"contact": c, "reason": r["reason"], "messages": r["messages"]}
+            for c, r in zip(serialized, found["results"])
+        ],
     }
 
 
