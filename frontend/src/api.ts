@@ -1011,6 +1011,10 @@ export type EvoInstance = {
   meta_capi_token__hint: string
   meta_ads_token__set?: boolean
   meta_ads_token__hint?: string
+  /** app criado na conta do cliente (dono do token do usuário do sistema) */
+  meta_app_id?: string
+  meta_app_secret__set?: boolean
+  meta_app_secret__hint?: string
   /** objetivo → evento que a linha sobrescreve do mapa padrão */
   objective_events?: Record<string, string>
   enabled_destinations: string[]
@@ -1081,7 +1085,38 @@ export type EvoDefaults = {
   webhook_events: string[]
 }
 
+export type MetaAppToken = {
+  field: 'meta_capi_token' | 'meta_ads_token'
+  label: string
+  set: boolean
+  ok?: boolean
+  error?: string
+  valid?: boolean
+  app_id?: string
+  application?: string
+  type?: string
+  expires_at?: string | null
+  scopes?: string[]
+  same_app?: boolean
+  same_as_capi?: boolean
+  missing_scopes?: string[]
+  can_extend?: boolean
+  problems?: string[]
+}
+
+export type MetaAppCheck = {
+  app: { ok: boolean; id?: string; name?: string; error?: string } | null
+  tokens: MetaAppToken[]
+  pixel: { ok: boolean; id: string; name?: string; last_fired_time?: string | null; error?: string } | null
+  extended: string[]
+}
+
 export const evolutionApi = {
+  checkMetaApp: (id: number, extend = false) =>
+    request<MetaAppCheck>(`/api/evolution/instances/${id}/meta-app/check`, {
+      method: 'POST',
+      body: JSON.stringify({ extend }),
+    }),
   list: () => request<EvoInstance[]>('/api/evolution/instances'),
   defaults: () => request<EvoDefaults>('/api/evolution/defaults'),
   create: (payload: Record<string, unknown>) =>

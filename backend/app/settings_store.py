@@ -19,6 +19,7 @@ SECRET_FIELDS = {
     "wa_app_secret",
     "meta_capi_token",
     "meta_ads_token",
+    "meta_app_secret",
     "google_client_secret",
     "google_refresh_token",
     "google_developer_token",
@@ -55,6 +56,11 @@ DEFAULTS: dict = {
     # token com `ads_read` (usuario do sistema do Business Manager). E com ele que
     # o `ad_id` do anuncio vira nome de campanha + objetivo. Vazio: tenta o da CAPI.
     "meta_ads_token": os.getenv("META_ADS_TOKEN", ""),
+    # app criado na conta do cliente (o dono do token do usuario do sistema):
+    # com a chave secreta vai o appsecret_proof e da para conferir os tokens.
+    # Nao confundir com META_APP_ID do .env, que e o app do "Conectar com Facebook".
+    "meta_app_id": "",
+    "meta_app_secret": "",
     # objetivo da campanha -> evento. So o que difere do padrao de
     # services.meta_ads.OBJECTIVE_EVENTS precisa estar aqui.
     "objective_events": {},

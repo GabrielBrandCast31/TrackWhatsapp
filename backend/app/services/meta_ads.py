@@ -111,18 +111,23 @@ async def fetch_ad(cfg: dict, ad_id: str) -> dict:
 
     version = cfg.get("graph_version") or "v21.0"
     fields = "name,adset{id,name,optimization_goal},campaign{id,name,objective}"
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f"{GRAPH}/{version}/{ad_id}", params={"fields": fields, "access_token": token}
-            )
-    except httpx.HTTPError as exc:
-        raise AdsError(f"Não consegui falar com a Graph API: {exc}") from exc
+    from app.services import meta_app
 
-    try:
-        body = resp.json()
-    except ValueError as exc:
-        raise AdsError(f"Resposta inválida da Graph API (HTTP {resp.status_code}).") from exc
+    async def get(params: dict):
+        try:
+            async with httpx.AsyncClient(timeout=8) as client:
+                resp = await client.get(f"{GRAPH}/{version}/{ad_id}", params=params)
+        except httpx.HTTPError as exc:
+            raise AdsError(f"Não consegui falar com a Graph API: {exc}") from exc
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise AdsError(f"Resposta inválida da Graph API (HTTP {resp.status_code}).") from exc
+
+    proof = meta_app.proof_params(cfg, token)
+    body = await get({"fields": fields, "access_token": token, **proof})
+    if proof and meta_app.is_proof_error(body):
+        body = await get({"fields": fields, "access_token": token})
 
     if isinstance(body, dict) and "error" in body:
         err = body["error"]

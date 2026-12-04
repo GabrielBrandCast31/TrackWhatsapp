@@ -214,13 +214,22 @@ async def send(cfg: dict, payload: dict) -> tuple[int, dict]:
 
     version = cfg.get("graph_version") or "v21.0"
     url = f"{GRAPH}/{version}/{dataset}/events"
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(url, params={"access_token": token}, json=payload)
+    from app.services import meta_app
 
-    try:
-        body = resp.json()
-    except ValueError:
-        body = {"raw": resp.text[:2000]}
+    async def post(params: dict):
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(url, params=params, json=payload)
+        try:
+            return resp, resp.json()
+        except ValueError:
+            return resp, {"raw": resp.text[:2000]}
+
+    # com a chave secreta do app da linha vai o appsecret_proof (app com "exigir
+    # chave secreta" recusa sem ele); token de outro app nao bate: refaz sem a prova
+    proof = meta_app.proof_params(cfg, token)
+    resp, body = await post({"access_token": token, **proof})
+    if proof and meta_app.is_proof_error(body):
+        resp, body = await post({"access_token": token})
 
     if isinstance(body, dict) and "error" in body:
         err = body["error"]

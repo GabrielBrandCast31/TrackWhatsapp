@@ -7,6 +7,7 @@ import {
   type CampaignOverview,
   type EvoInstance,
   type KeywordRule,
+  type MetaAppCheck,
   type RuleCatalog,
   type SimulationResult,
 } from '../api'
@@ -88,7 +89,11 @@ function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved
     meta_instagram_id: instance.meta_instagram_id ?? '',
     meta_waba_id: instance.meta_waba_id ?? '',
     meta_ads_token: '',
+    meta_app_id: instance.meta_app_id ?? '',
+    meta_app_secret: '',
   })
+  const [check, setCheck] = useState<MetaAppCheck | null>(null)
+  const [checking, setChecking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
 
@@ -101,8 +106,30 @@ function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved
     meta_instagram_id: instance.meta_instagram_id ?? '',
       meta_waba_id: instance.meta_waba_id ?? '',
       meta_ads_token: '',
+      meta_app_id: instance.meta_app_id ?? '',
+      meta_app_secret: '',
     })
-  }, [instance.id, instance.meta_dataset_id, instance.meta_test_event_code, instance.meta_page_id, instance.meta_instagram_id, instance.meta_waba_id])
+  }, [instance.id, instance.meta_dataset_id, instance.meta_test_event_code, instance.meta_page_id, instance.meta_instagram_id, instance.meta_waba_id, instance.meta_app_id])
+
+  useEffect(() => setCheck(null), [instance.id])
+
+  const runCheck = async (extend = false) => {
+    setChecking(true)
+    setMsg(null)
+    try {
+      const r = await evolutionApi.checkMetaApp(instance.id, extend)
+      setCheck(r)
+      if (r.extended.length) {
+        await onSaved()
+        setMsg({ tone: 'good', text: 'Token trocado pelo de longa duração (~60 dias) e salvo na linha.' })
+      }
+    } catch (e) {
+      setMsg({ tone: 'bad', text: (e as Error).message })
+    } finally {
+      setChecking(false)
+    }
+  }
+  const appSaved = Boolean(instance.meta_app_id) && Boolean(instance.meta_app_secret__set)
 
   // o evento padrao vai com o WABA. Com Page ID ou ID do Instagram sai tambem o
   // formato `page_id` + ctwa_clid (destino meta_capi_page), que dispensa o WABA —
@@ -194,6 +221,52 @@ function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved
           />
         </Field>
 
+        <div className="space-y-3 rounded-xl border border-ink-800 bg-ink-950/40 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-ink-200">App da Meta do cliente (opcional)</p>
+              <p className="text-[11px] leading-snug text-ink-500">
+                O app que você criou na conta do cliente e que gerou o token do usuário do sistema. Com ele os envios
+                levam o <code className="font-mono">appsecret_proof</code> (exigido quando o app tem “Exigir chave
+                secreta do app” ligado) e dá para conferir tokens e Pixel aqui.
+              </p>
+            </div>
+            {appSaved && <Badge tone="info">app salvo</Badge>}
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <Field label="App ID" hint="developers.facebook.com → seu app → Configurações do app → Básico → ID do app.">
+              <Input
+                value={draft.meta_app_id}
+                inputMode="numeric"
+                placeholder="1234567890123456"
+                onChange={(e) => setDraft({ ...draft, meta_app_id: e.target.value.trim() })}
+              />
+            </Field>
+            <Field
+              label="Chave secreta do app"
+              hint={
+                instance.meta_app_secret__set
+                  ? `Salva (${instance.meta_app_secret__hint}). Deixe em branco para manter.`
+                  : 'Mesma tela → Chave secreta do app → Mostrar. Fica só no servidor, nunca volta para a tela.'
+              }
+            >
+              <Input
+                type="password"
+                value={draft.meta_app_secret}
+                placeholder={instance.meta_app_secret__set ? '•••••••• (mantém a atual)' : ''}
+                onChange={(e) => setDraft({ ...draft, meta_app_secret: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" disabled={checking || !appSaved} onClick={() => void runCheck()}>
+              {checking ? 'conferindo…' : 'Verificar app, tokens e Pixel'}
+            </Button>
+            {!appSaved && <span className="text-[11px] text-ink-500">Salve o App ID e a chave para verificar.</span>}
+          </div>
+          {check && <MetaAppReport check={check} busy={checking} onExtend={() => void runCheck(true)} />}
+        </div>
+
         {!hasBusinessId && (
           <Banner tone="warn">
             Sem WABA, Page ID nem ID do Instagram o Meta recusa o evento do WhatsApp (“não tem page_id nem
@@ -231,6 +304,89 @@ function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved
         </div>
       </div>
     </Card>
+  )
+}
+
+const TOKEN_TYPE: Record<string, string> = {
+  SYSTEM_USER: 'usuário do sistema',
+  USER: 'token de pessoa',
+  PAGE: 'token de Página',
+  APP: 'token do app',
+}
+
+function Line({ ok, children }: { ok: boolean | null; children: React.ReactNode }) {
+  const mark = ok === null ? '·' : ok ? '✓' : '✕'
+  const color = ok === null ? 'text-ink-500' : ok ? 'text-wa-500' : 'text-red-400'
+  return (
+    <li className="flex gap-2 text-xs leading-relaxed">
+      <span className={`w-3 shrink-0 font-semibold ${color}`}>{mark}</span>
+      <span className="min-w-0 flex-1 text-ink-300">{children}</span>
+    </li>
+  )
+}
+
+/** Resultado do "Verificar app, tokens e Pixel". */
+function MetaAppReport({ check, busy, onExtend }: { check: MetaAppCheck; busy: boolean; onExtend: () => void }) {
+  const app = check.app
+  const canExtend = check.tokens.some((t) => t.can_extend)
+  return (
+    <ul className="space-y-1.5 rounded-lg border border-ink-800 bg-ink-900/60 p-3">
+      <Line ok={Boolean(app?.ok)}>
+        {app?.ok ? (
+          <>App <strong className="text-ink-100">{app.name || app.id}</strong> conferido (ID e chave batem).</>
+        ) : (
+          <>App ID ou chave secreta não conferem: {app?.error}</>
+        )}
+      </Line>
+      {check.tokens.map((t) => {
+        if (!t.set) return <Line key={t.field} ok={null}>{t.label}: não preenchido.</Line>
+        if (t.error) return <Line key={t.field} ok={false}>{t.label}: {t.error}</Line>
+        const expiry = t.expires_at
+          ? `expira em ${new Date(t.expires_at).toLocaleDateString('pt-BR')}`
+          : 'não expira'
+        return (
+          <Line key={t.field} ok={Boolean(t.ok)}>
+            <strong className="text-ink-100">{t.label}</strong>
+            {t.same_as_capi ? ' (o mesmo da CAPI)' : ''}: {TOKEN_TYPE[t.type ?? ''] ?? t.type ?? 'token'}, {expiry}
+            {t.same_app === false && (
+              <span className="text-amber-300">
+                {' '}· é de outro app{t.application ? ` (${t.application})` : ''} — funciona, mas vai sem o appsecret_proof
+              </span>
+            )}
+            {(t.problems ?? []).length > 0 && <span className="text-red-300"> · {(t.problems ?? []).join(' · ')}</span>}
+            {(t.scopes ?? []).length > 0 && (
+              <span className="block text-[11px] text-ink-500">permissões: {(t.scopes ?? []).join(', ')}</span>
+            )}
+          </Line>
+        )
+      })}
+      {check.pixel ? (
+        <Line ok={check.pixel.ok}>
+          {check.pixel.ok ? (
+            <>
+              Token da CAPI alcança o Pixel <strong className="text-ink-100">{check.pixel.name || check.pixel.id}</strong>
+              {check.pixel.last_fired_time
+                ? ` · último evento em ${new Date(check.pixel.last_fired_time).toLocaleString('pt-BR')}`
+                : ''}
+            </>
+          ) : (
+            <>O token da CAPI não acessa o Pixel {check.pixel.id}: {check.pixel.error} — dê acesso ao conjunto de dados para o usuário do sistema no Business Manager.</>
+          )}
+        </Line>
+      ) : (
+        <Line ok={null}>Pixel: preencha o Pixel ID e o token da CAPI para conferir o acesso.</Line>
+      )}
+      {canExtend && (
+        <li className="pt-1">
+          <Button size="sm" variant="primary" disabled={busy} onClick={onExtend}>
+            Trocar por token de 60 dias
+          </Button>
+          <span className="ml-2 text-[11px] text-ink-500">
+            Token de pessoa vence em horas. O ideal é gerar o token no usuário do sistema, que não expira.
+          </span>
+        </li>
+      )}
+    </ul>
   )
 }
 

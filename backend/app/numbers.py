@@ -55,6 +55,8 @@ OVERRIDABLE = (
     "meta_instagram_id",
     "meta_waba_id",
     "meta_ads_token",
+    "meta_app_id",
+    "meta_app_secret",
     "objective_events",
     "google_ads_enabled",
     "google_customer_id",
@@ -76,7 +78,7 @@ OVERRIDABLE = (
     "auto_fire_event_name",
 )
 
-OVERRIDE_SECRETS = {"meta_capi_token", "meta_ads_token", "webhook_secret"}
+OVERRIDE_SECRETS = {"meta_capi_token", "meta_ads_token", "meta_app_secret", "webhook_secret"}
 
 
 class NumberError(Exception):

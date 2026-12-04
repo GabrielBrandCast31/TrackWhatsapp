@@ -18,7 +18,7 @@ from app import numbers as numbers_service
 from app import phones, settings_store
 from app.db import get_session
 from app.models import Contact, Conversion, KeywordRule, WaNumber
-from app.services import evolution
+from app.services import evolution, meta_app
 from app.services.dispatch import enabled_destinations
 
 log = logging.getLogger(__name__)
@@ -47,9 +47,11 @@ META_FIELDS = (
     "meta_instagram_id",
     "meta_waba_id",
     "meta_ads_token",
+    "meta_app_id",
+    "meta_app_secret",
 )
 # segredo: vazio no formulario significa "mantem o atual"
-_META_SECRETS = ("meta_capi_token", "meta_ads_token")
+_META_SECRETS = ("meta_capi_token", "meta_ads_token", "meta_app_secret")
 
 
 def _webhook_path(number: WaNumber) -> str:
@@ -74,6 +76,7 @@ def serialize(number: WaNumber, counts: dict | None = None, cfg: dict | None = N
     overrides = number.overrides or {}
     token = overrides.get("meta_capi_token") or ""
     ads_token = overrides.get("meta_ads_token") or ""
+    app_secret = overrides.get("meta_app_secret") or ""
     return {
         "id": number.id,
         "label": number.label,
@@ -104,6 +107,9 @@ def serialize(number: WaNumber, counts: dict | None = None, cfg: dict | None = N
         "meta_capi_token__hint": f"...{token[-4:]}" if len(token) >= 4 else "",
         "meta_ads_token__set": bool(ads_token),
         "meta_ads_token__hint": f"...{ads_token[-4:]}" if len(ads_token) >= 4 else "",
+        "meta_app_id": overrides.get("meta_app_id") or "",
+        "meta_app_secret__set": bool(app_secret),
+        "meta_app_secret__hint": f"...{app_secret[-4:]}" if len(app_secret) >= 4 else "",
         # so o que a linha sobrescreve do mapa padrao objetivo -> evento
         "objective_events": overrides.get("objective_events") or {},
         "enabled_destinations": enabled_destinations(cfg) if cfg else [],
@@ -129,6 +135,8 @@ class InstanceIn(BaseModel):
     meta_instagram_id: str | None = None
     meta_waba_id: str | None = None
     meta_ads_token: str | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
     objective_events: dict[str, str] | None = None
     note: str | None = None
     active: bool = True
@@ -150,6 +158,8 @@ class InstancePatch(BaseModel):
     meta_instagram_id: str | None = None
     meta_waba_id: str | None = None
     meta_ads_token: str | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
     objective_events: dict[str, str] | None = None
     note: str | None = None
     active: bool | None = None
@@ -172,6 +182,11 @@ def _apply_meta(number: WaNumber, payload: InstanceIn | InstancePatch) -> None:
         if field in _META_SECRETS and value == "":
             continue  # nao apaga segredo por omissao
         overrides[field] = value.strip()
+    if overrides.get("meta_app_id") and not str(overrides["meta_app_id"]).isdigit():
+        raise HTTPException(
+            status_code=400,
+            detail="App ID é o número do app (developers.facebook.com → seu app → Configurações → Básico).",
+        )
     if payload.objective_events is not None:
         # guarda so o que foi escolhido; objetivo sem evento volta para o padrao
         from app.services.rules import NO_EVENT, event_name_error
@@ -418,6 +433,44 @@ async def patch_instance(
     await session.commit()
     await session.refresh(number)
     return serialize(number, await _counts(session, number.id), await _cfg(session, number))
+
+
+class MetaAppCheck(BaseModel):
+    # troca token de pessoa de curta duracao pelo de ~60 dias e grava na linha
+    extend: bool = False
+
+
+@router.post("/instances/{number_id}/meta-app/check")
+async def check_meta_app(
+    number_id: int, payload: MetaAppCheck | None = None, session: AsyncSession = Depends(get_session)
+):
+    """Confere App ID + chave, os tokens (de qual app, tipo, validade,
+    permissoes) e se o token da CAPI alcanca o Pixel."""
+    number = await _require(session, number_id)
+    cfg = await _cfg(session, number)
+    if not meta_app.configured(cfg):
+        raise HTTPException(status_code=400, detail="Preencha e salve o App ID e a Chave secreta do app.")
+    extended: list[str] = []
+    if payload and payload.extend:
+        overrides = dict(number.overrides or {})
+        for field in ("meta_capi_token", "meta_ads_token"):
+            token = overrides.get(field)  # so o que e da linha, nunca o global
+            if not token:
+                continue
+            try:
+                info = await meta_app.debug_token(cfg, token)
+                if info["valid"] and meta_app.short_lived(info):
+                    overrides[field] = (await meta_app.extend(cfg, token))["access_token"]
+                    extended.append(field)
+            except meta_app.AppError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if extended:
+            number.overrides = overrides
+            await session.commit()
+            cfg = await _cfg(session, number)
+    result = await meta_app.check(cfg)
+    result["extended"] = extended
+    return result
 
 
 @router.delete("/instances/{number_id}", status_code=204)
