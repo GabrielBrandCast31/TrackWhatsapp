@@ -244,7 +244,7 @@ async def ai(session: AsyncSession, question: str, number_id: int | None) -> dic
                 await form_ai.generate_text(_plan_prompt(question, now.strftime("%d/%m/%Y")), SYSTEM)
             )
         except Exception as exc:  # noqa: BLE001
-            ai_error = str(exc)[:200]
+            ai_error = "IA indisponível no momento"
             log.warning("crm_search: IA indisponível no planejamento (%s)", exc)
     terms = []
     days = None
@@ -283,7 +283,7 @@ async def ai(session: AsyncSession, question: str, number_id: int | None) -> dic
             ranked = form_ai._parse_json_object(await form_ai.generate_text(_rank_prompt(question, cands), SYSTEM))
         except Exception as exc:  # noqa: BLE001
             ranked = None
-            ai_error = str(exc)[:200]
+            ai_error = "IA indisponível no momento"
             log.warning("crm_search: IA indisponível na leitura (%s)", exc)
         if isinstance(ranked, dict) and isinstance(ranked.get("resultados"), list):
             by_id = {c["id"]: c for c in cands}
