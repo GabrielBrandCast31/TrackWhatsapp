@@ -209,7 +209,9 @@ async def check(cfg: dict) -> dict:
 
     dataset = str(cfg.get("meta_dataset_id") or "").strip()
     token = str(cfg.get("meta_capi_token") or "").strip()
-    if dataset and token:
+    if dataset and not dataset.isdigit():
+        out["pixel"] = {"ok": False, "id": dataset, "error": "o Pixel / Dataset ID é só número"}
+    elif dataset and token:
         try:
             px = await get_with_token(cfg, dataset, token, fields="id,name,last_fired_time")
             out["pixel"] = {"ok": True, "id": dataset, "name": px.get("name") or "",

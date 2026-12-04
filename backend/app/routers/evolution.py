@@ -468,6 +468,10 @@ async def check_meta_app(
             number.overrides = overrides
             await session.commit()
             cfg = await _cfg(session, number)
+    # so os tokens e o Pixel da propria linha: o global nao passa pelo app de
+    # quem configura a linha (debug_token revelaria app, permissoes e validade)
+    own = number.overrides or {}
+    cfg = {**cfg, **{k: own.get(k) or "" for k in ("meta_capi_token", "meta_ads_token", "meta_dataset_id")}}
     result = await meta_app.check(cfg)
     result["extended"] = extended
     return result
