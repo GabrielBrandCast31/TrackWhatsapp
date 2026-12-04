@@ -6,13 +6,22 @@ import { useEffect, useRef, useState } from 'react'
 
 import { fetchBlob, type CrmMedia } from './api'
 
+// só tipos que o navegador mostra sem executar nada; o resto vira download
+// genérico — um "documento" text/html aberto pelo blob rodaria na origem do painel
+const SAFE = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(mp4|3gpp|webm|quicktime)|application\/pdf)$/
+
+function safeBlob(b: Blob): Blob {
+  const type = (b.type || '').split(';')[0].trim().toLowerCase()
+  return new Blob([b], { type: SAFE.test(type) ? type : 'application/octet-stream' })
+}
+
 // um arquivo por mensagem, reaproveitado entre conversas abertas de novo
 const urls = new Map<number, Promise<string>>()
 
 function mediaUrl(messageId: number): Promise<string> {
   let p = urls.get(messageId)
   if (!p) {
-    p = fetchBlob(`/api/crm/messages/${messageId}/media`).then((b) => URL.createObjectURL(b))
+    p = fetchBlob(`/api/crm/messages/${messageId}/media`).then((b) => URL.createObjectURL(safeBlob(b)))
     // falhou: tira do cache para o "tentar de novo" pedir outra vez
     p.catch(() => urls.delete(messageId))
     urls.set(messageId, p)

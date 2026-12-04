@@ -132,8 +132,14 @@ async def main():
         check("pede à Evolution com a mensagem inteira (mediaKey)",
               calls and calls[0][0] == "/chat/getBase64FromMediaMessage/a"
               and calls[0][1]["message"]["message"] == AUDIO_RAW["message"], calls)
+        check("servido sem execução", r.headers.get("x-content-type-options") == "nosniff"
+              and "sandbox" in r.headers.get("content-security-policy", ""), dict(r.headers))
         await http.get(f"/api/crm/messages/{aud}/media", headers=H)
         check("segunda vez sai do cache", len(calls) == 1, len(calls))
+        check("html de quem mandou vira download genérico",
+              media_service.safe_mime("text/html") == ("application/octet-stream", False)
+              and media_service.safe_mime("image/svg+xml")[0] == "application/octet-stream"
+              and media_service.safe_mime("audio/ogg; codecs=opus") == ("audio/ogg", True))
         calls.clear()
         r = await http.get(f"/api/crm/messages/{d['messages'][1]['id']}/media", headers=H)
         check("mensagem inteira falhou: tenta só pela chave", r.status_code == 200 and len(calls) == 2

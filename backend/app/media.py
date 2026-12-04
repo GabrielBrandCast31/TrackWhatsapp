@@ -44,6 +44,33 @@ CACHE_BYTES = 120 * 1024 * 1024
 TIMEOUT = 40
 
 
+# so o que o navegador mostra sem executar nada; o resto vai como download
+# generico. O mimetype vem de quem mandou a mensagem: um "documento" text/html
+# ou image/svg+xml aberto no painel rodaria script na origem do painel.
+SAFE_INLINE = {
+    "image/jpeg", "image/png", "image/webp", "image/gif",
+    "audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/amr", "audio/wav", "audio/webm",
+    "video/mp4", "video/3gpp", "video/webm", "video/quicktime",
+}
+SAFE_DOWNLOAD = {
+    "application/pdf", "application/zip", "text/csv",
+    "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+
+def safe_mime(mime: str) -> tuple[str, bool]:
+    """(mimetype que pode ser servido, se pode abrir dentro da pagina)."""
+    m = (mime or "").split(";")[0].strip().lower()
+    if m in SAFE_INLINE:
+        return m, True
+    if m in SAFE_DOWNLOAD:
+        return m, False
+    return "application/octet-stream", False
+
+
 class MediaError(Exception):
     pass
 
@@ -151,13 +178,24 @@ def _clean_mime(m: str | None, fallback: str) -> str:
 
 
 async def _from_url(url: str, headers: dict | None = None) -> tuple[bytes, str]:
+    """Baixa em partes e para no limite: um arquivo enorme nao entra inteiro na memoria."""
+    too_big = MediaError("arquivo grande demais para abrir no painel")
     async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
-        resp = await client.get(url, headers=headers or {})
-    if resp.status_code >= 400:
-        raise MediaError(f"o arquivo não está mais disponível (HTTP {resp.status_code})")
-    if len(resp.content) > MAX_BYTES:
-        raise MediaError("arquivo grande demais para abrir no painel")
-    return resp.content, resp.headers.get("content-type", "")
+        async with client.stream("GET", url, headers=headers or {}) as resp:
+            if resp.status_code >= 400:
+                raise MediaError(f"o arquivo não está mais disponível (HTTP {resp.status_code})")
+            try:
+                if int(resp.headers.get("content-length") or 0) > MAX_BYTES:
+                    raise too_big
+            except ValueError:
+                pass
+            chunks, total = [], 0
+            async for chunk in resp.aiter_bytes():
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    raise too_big
+                chunks.append(chunk)
+            return b"".join(chunks), resp.headers.get("content-type", "")
 
 
 async def _evolution(cfg: dict, raw: dict, mime_hint: str) -> tuple[bytes, str]:
@@ -168,6 +206,12 @@ async def _evolution(cfg: dict, raw: dict, mime_hint: str) -> tuple[bytes, str]:
             return data, _clean_mime(ctype, mime_hint)
         except (MediaError, httpx.HTTPError) as exc:
             log.info("midia: mediaUrl falhou (%s), pedindo para a Evolution", exc)
+    _, node = _evo_node(raw)
+    try:
+        if int(node.get("fileLength") or 0) > MAX_BYTES:
+            raise MediaError("arquivo grande demais para abrir no painel")
+    except (TypeError, ValueError):
+        pass
     key = raw.get("key") or {}
     if not key.get("id"):
         raise MediaError("mensagem sem id: não dá para pedir o arquivo à Evolution")
@@ -194,6 +238,8 @@ async def _evolution(cfg: dict, raw: dict, mime_hint: str) -> tuple[bytes, str]:
         raise MediaError("a Evolution não devolveu o arquivo")
     if "," in b64[:100] and b64.startswith("data:"):
         b64 = b64.split(",", 1)[1]
+    if len(b64) > MAX_BYTES * 4 // 3 + 4:
+        raise MediaError("arquivo grande demais para abrir no painel")
     try:
         data = base64.b64decode(b64)
     except ValueError as exc:

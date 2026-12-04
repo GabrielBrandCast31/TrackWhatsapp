@@ -594,7 +594,18 @@ async def message_media(message_id: int, session: AsyncSession = Depends(get_ses
     except Exception as exc:  # noqa: BLE001
         log.warning("midia da mensagem %s falhou: %s", message_id, exc)
         raise HTTPException(status_code=502, detail="Não consegui buscar o arquivo agora — tente de novo.") from exc
-    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+    mime, inline = media_service.safe_mime(mime)
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            # aberto direto no navegador, nada desse arquivo roda como pagina
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Content-Disposition": "inline" if inline else "attachment",
+        },
+    )
 
 
 @router.get("/search")
