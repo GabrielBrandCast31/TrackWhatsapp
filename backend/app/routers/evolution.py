@@ -477,6 +477,47 @@ async def check_meta_app(
     return result
 
 
+@router.get("/instances/{number_id}/meta-test/leads")
+async def meta_test_leads(number_id: int, session: AsyncSession = Depends(get_session)):
+    """Leads de anuncio da linha, para escolher com qual testar o disparo."""
+    from app import meta_test
+
+    number = await _require(session, number_id)
+    return [meta_test.serialize_lead(c) for c in await meta_test.ad_leads(session, number.id)]
+
+
+class MetaTestIn(BaseModel):
+    event_name: str = "Lead"
+    test_event_code: str = ""
+    contact_id: int | None = None
+
+
+@router.post("/instances/{number_id}/meta-test")
+async def meta_test_fire(number_id: int, payload: MetaTestIn, session: AsyncSession = Depends(get_session)):
+    """Dispara um evento de TESTE (com test_event_code) para o Pixel da linha."""
+    from app import meta_test
+    from app.services.rules import NO_EVENT, event_name_error
+
+    number = await _require(session, number_id)
+    event = (payload.event_name or "").strip()
+    if event == NO_EVENT or event.startswith("__") or (error := event_name_error(event)):
+        raise HTTPException(status_code=400, detail="Escolha um evento para testar." if event.startswith("__") else error)
+    code = payload.test_event_code.strip()
+    if code and code != (number.overrides or {}).get("meta_test_event_code"):
+        # o codigo do Pixel nao muda: fica salvo para o proximo teste
+        number.overrides = {**(number.overrides or {}), "meta_test_event_code": code}
+        await session.commit()
+    cfg = await _cfg(session, number)
+    try:
+        return await meta_test.run(
+            session, number, cfg, event_name=event,
+            test_code=code or (cfg.get("meta_test_event_code") or "").strip(),
+            contact_id=payload.contact_id,
+        )
+    except meta_test.TestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.delete("/instances/{number_id}", status_code=204)
 async def delete_instance(
     number_id: int,

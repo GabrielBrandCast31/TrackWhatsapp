@@ -8,6 +8,8 @@ import {
   type EvoInstance,
   type KeywordRule,
   type MetaAppCheck,
+  type MetaTestLead,
+  type MetaTestResult,
   type RuleCatalog,
   type SimulationResult,
 } from '../api'
@@ -80,7 +82,12 @@ function toDraft(rule: KeywordRule): Draft {
 }
 
 /** Pixel + token da Conversions API da linha selecionada. */
-function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved: () => Promise<void> }) {
+function MetaDestination({ instance, onSaved, onConfigured }: {
+  instance: EvoInstance
+  onSaved: () => Promise<void>
+  /** salvou dados do Pixel: chama o teste rápido */
+  onConfigured?: () => void
+}) {
   const [draft, setDraft] = useState({
     meta_dataset_id: instance.meta_dataset_id,
     meta_capi_token: '',
@@ -286,7 +293,8 @@ function MetaDestination({ instance, onSaved }: { instance: EvoInstance; onSaved
               try {
                 await evolutionApi.patch(instance.id, draft)
                 await onSaved()
-                setMsg({ tone: 'good', text: 'Destino Meta salvo para esta linha.' })
+                setMsg({ tone: 'good', text: 'Destino Meta salvo para esta linha. Faça o teste rápido de disparo logo abaixo.' })
+                onConfigured?.()
               } catch (e) {
                 setMsg({ tone: 'bad', text: (e as Error).message })
               } finally {
@@ -387,6 +395,135 @@ function MetaAppReport({ check, busy, onExtend }: { check: MetaAppCheck; busy: b
         </li>
       )}
     </ul>
+  )
+}
+
+/** Dispara um evento de TESTE (com o código de teste) para conferir o rastreamento do cliente. */
+function QuickFireTest({ instance, catalog, nudge }: { instance: EvoInstance; catalog: RuleCatalog; nudge: number }) {
+  const events = catalog.events.filter((e) => !e.name.startsWith('__'))
+  const [event, setEvent] = useState('Lead')
+  const [code, setCode] = useState(instance.meta_test_event_code ?? '')
+  const [leads, setLeads] = useState<MetaTestLead[] | null>(null)
+  const [leadId, setLeadId] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [res, setRes] = useState<MetaTestResult | null>(null)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setRes(null)
+    setErr(null)
+    setLeadId(null)
+    void evolutionApi.metaTestLeads(instance.id).then(setLeads).catch(() => setLeads([]))
+  }, [instance.id])
+  useEffect(() => setCode(instance.meta_test_event_code ?? ''), [instance.id, instance.meta_test_event_code])
+  useEffect(() => {
+    if (nudge > 0) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [nudge])
+
+  const ready = Boolean(instance.meta_dataset_id) && instance.meta_capi_token__set
+  const fire = async () => {
+    setBusy(true)
+    setErr(null)
+    setRes(null)
+    try {
+      setRes(await evolutionApi.metaTest(instance.id, { event_name: event, test_event_code: code.trim(), contact_id: leadId }))
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const who = (l: MetaTestLead) =>
+    `${l.name || l.phone || `#${l.id}`}${l.source_app ? ` · ${l.source_app}` : ''}${l.created_at ? ` · ${new Date(l.created_at).toLocaleDateString('pt-BR')}` : ''}`
+
+  return (
+    <div ref={ref} className={nudge > 0 && !res ? 'rounded-2xl ring-2 ring-wa-500/60' : ''}>
+      <Card
+        title="Teste rápido de disparo"
+        subtitle="Manda um evento de teste para o Pixel desta linha e mostra se o Meta aceitou — use sempre que cadastrar ou trocar os dados de um cliente."
+        actions={res ? <Badge tone={res.ok ? 'good' : 'bad'}>{res.ok ? 'Meta aceitou' : 'Meta recusou'}</Badge> : undefined}
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field label="Evento">
+              <EventPicker value={event} events={events} onChange={setEvent} />
+            </Field>
+            <Field
+              label="Código de teste"
+              hint="Gerenciador de Eventos → seu Pixel → Testar eventos → copie o código. Fica salvo na linha."
+            >
+              <Input value={code} placeholder="TEST12345" onChange={(e) => setCode(e.target.value)} />
+            </Field>
+            <Field label="Lead usado no teste" hint="O ctwa_clid do lead é o que o Meta confere no evento de WhatsApp.">
+              <Select value={leadId ?? ''} onChange={(e) => setLeadId(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">
+                  {leads === null ? 'carregando…' : leads.length ? 'O lead de anúncio mais recente' : 'Nenhum lead de anúncio ainda'}
+                </option>
+                {(leads ?? []).map((l) => (
+                  <option key={l.id} value={l.id}>{who(l)}</option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          {leads !== null && leads.length === 0 && (
+            <Banner tone="warn">
+              Esta linha ainda não recebeu lead de anúncio Click to WhatsApp. O teste sai sem o{' '}
+              <code className="font-mono">ctwa_clid</code>: confere Pixel, token e WABA/Page ID, mas o Meta pode recusar
+              por falta do clique. Para o teste completo, clique num anúncio do cliente e mande uma mensagem.
+            </Banner>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" disabled={busy || !ready || !code.trim()} onClick={() => void fire()}>
+              {busy ? 'disparando…' : '⚡ Disparar evento de teste'}
+            </Button>
+            <span className="text-[11px] leading-snug text-ink-500">
+              {!ready
+                ? 'Salve o Pixel e o token da CAPI acima primeiro.'
+                : !code.trim()
+                  ? 'Cole o código de teste para disparar.'
+                  : 'Sai com o código de teste: aparece em “Testar eventos” e não conta para otimização nem relatório.'}
+            </span>
+          </div>
+
+          {err && <Banner tone="bad">{err}</Banner>}
+
+          {res && (
+            <div className="space-y-2">
+              <p className="text-xs text-ink-400">
+                Evento <strong className="text-ink-200">{res.event_name}</strong> com o código{' '}
+                <code className="font-mono">{res.test_code}</code>
+                {res.lead ? <> · lead {who(res.lead)}</> : ' · sem lead de anúncio (sem ctwa_clid)'}
+              </p>
+              {res.results.map((r) => (
+                <div key={r.format} className={`rounded-lg border px-3 py-2.5 text-xs ${
+                  r.ok ? 'border-wa-500/30 bg-wa-900/20' : 'border-red-900/50 bg-red-950/30'}`}>
+                  <p className={r.ok ? 'text-wa-500' : 'text-red-300'}>
+                    <strong>{r.ok ? '✓' : '✕'} {r.label}</strong>
+                    {r.ok ? ' — recebido pelo Meta.' : ` — ${r.error ?? 'recusado'}`}
+                  </p>
+                  {r.hint && <p className="mt-1 text-ink-300">👉 {r.hint}</p>}
+                  <details className="mt-1.5">
+                    <summary className="cursor-pointer text-[11px] text-ink-500">ver o que foi enviado e a resposta</summary>
+                    <pre className="mt-1 max-h-60 overflow-auto rounded bg-ink-950 p-2 font-mono text-[10.5px] text-ink-300">
+                      {JSON.stringify({ enviado: r.payload, resposta: r.response }, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              ))}
+              {res.ok && (
+                <p className="text-[11px] leading-snug text-ink-500">
+                  Confira no Gerenciador de Eventos → Testar eventos: o evento aparece em alguns segundos. Está tudo
+                  pronto para os disparos reais desta linha.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
   )
 }
 
@@ -757,6 +894,9 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
   const [rules, setRules] = useState<KeywordRule[]>([])
   const [adding, setAdding] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [testNudge, setTestNudge] = useState(0)
+
+  useEffect(() => setTestNudge(0), [numberId])
 
   useEffect(() => {
     void rulesApi.catalog().then(setCatalog).catch((e) => setErr((e as Error).message))
@@ -801,7 +941,9 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
 
       <MetaConnect instance={current} onSaved={refresh} />
 
-      <MetaDestination instance={current} onSaved={refresh} />
+      <MetaDestination instance={current} onSaved={refresh} onConfigured={() => setTestNudge((n) => n + 1)} />
+
+      <QuickFireTest instance={current} catalog={catalog} nudge={testNudge} />
 
       <ObjectiveEvents instance={current} catalog={catalog} onSaved={refresh} />
 

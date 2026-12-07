@@ -1111,7 +1111,40 @@ export type MetaAppCheck = {
   extended: string[]
 }
 
+export type MetaTestLead = {
+  id: number
+  name: string | null
+  phone: string | null
+  source_app: string | null
+  ad_id: string | null
+  created_at: string | null
+}
+
+export type MetaTestResult = {
+  ok: boolean
+  event_name: string
+  test_code: string
+  lead: MetaTestLead | null
+  without_click: boolean
+  results: {
+    format: string
+    label: string
+    ok: boolean
+    http_status: number | null
+    payload: unknown
+    response: unknown
+    error?: string
+    hint?: string | null
+  }[]
+}
+
 export const evolutionApi = {
+  metaTestLeads: (id: number) => request<MetaTestLead[]>(`/api/evolution/instances/${id}/meta-test/leads`),
+  metaTest: (id: number, body: { event_name: string; test_event_code: string; contact_id: number | null }) =>
+    request<MetaTestResult>(`/api/evolution/instances/${id}/meta-test`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   checkMetaApp: (id: number, extend = false) =>
     request<MetaAppCheck>(`/api/evolution/instances/${id}/meta-app/check`, {
       method: 'POST',
