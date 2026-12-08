@@ -1739,7 +1739,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
             <Button
               size="sm"
               variant="primary"
-              disabled={busy || numberId === undefined}
+              disabled={busy || numberId === undefined || current?.channel === 'cloud'}
               onClick={() => void sync()}
             >
               {busy ? 'sincronizando…' : 'Sincronizar'}
@@ -1751,6 +1751,12 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
           {numberId === undefined && (
             <Banner tone="warn">
               Você está vendo todas as linhas. Escolha uma no topo para sincronizar a agenda daquele número.
+            </Banner>
+          )}
+          {current?.channel === 'cloud' && (
+            <Banner tone="warn">
+              {current.label} é uma linha da Cloud API: as conversas e as respostas dela ficam na aba{' '}
+              <strong>CRM Cloud API</strong>. Aqui aparecem só os leads, sem sincronizar nem responder.
             </Banner>
           )}
 

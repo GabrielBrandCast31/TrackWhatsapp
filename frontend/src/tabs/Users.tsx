@@ -60,7 +60,7 @@ export default function Users() {
   const [lines, setLines] = useState<EvoInstance[]>([])
 
   useEffect(() => {
-    evolutionApi.list().then(setLines).catch(() => setLines([]))
+    evolutionApi.list(true).then(setLines).catch(() => setLines([]))
   }, [])
 
   const load = useCallback(async () => {

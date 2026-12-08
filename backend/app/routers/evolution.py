@@ -83,7 +83,9 @@ def serialize(number: WaNumber, counts: dict | None = None, cfg: dict | None = N
         "channel": number.channel,
         "instance": number.evo_instance,
         "base_url": number.evo_base_url,
-        "state": number.evo_state,
+        # Cloud API nao tem sessao para cair: "conectada" = tem token e Phone Number ID
+        "state": number.evo_state if number.channel == "evolution" else (
+            "connected" if number.access_token and number.phone_number_id else "sem token"),
         "owner_jid": number.evo_owner_jid,
         "display_phone_number": number.display_phone_number,
         "verified_name": number.verified_name,
@@ -266,13 +268,25 @@ async def _require(session: AsyncSession, number_id: int) -> WaNumber:
     return number
 
 
+async def _require_any(session: AsyncSession, number_id: int) -> WaNumber:
+    """Qualquer linha (Evolution ou Cloud API): para o que e de rastreamento —
+    Pixel, token, app da Meta, teste de disparo — que nao depende do canal."""
+    number = await session.get(WaNumber, number_id)
+    if number is None or not access.can_see(number.id):
+        raise HTTPException(status_code=404, detail="Linha não encontrada.")
+    return number
+
+
 async def _cfg(session: AsyncSession, number: WaNumber) -> dict:
     return numbers_service.effective_cfg(await settings_store.load(session), number)
 
 
 @router.get("/instances")
-async def list_instances(session: AsyncSession = Depends(get_session)):
-    rows = await numbers_service.list_numbers(session, channel="evolution")
+async def list_instances(
+    all: bool = Query(default=False, description="inclui as linhas da Cloud API (seletor do topo)"),
+    session: AsyncSession = Depends(get_session),
+):
+    rows = await numbers_service.list_numbers(session, channel=None if all else "evolution")
     # cada usuario ve so as linhas (clientes) dele; admin ve todas
     rows = [n for n in rows if access.can_see(n.id)]
     global_cfg = await settings_store.load(session)
@@ -402,7 +416,21 @@ async def provision_instance(number_id: int, session: AsyncSession = Depends(get
 async def patch_instance(
     number_id: int, payload: InstancePatch, session: AsyncSession = Depends(get_session)
 ):
-    number = await _require(session, number_id)
+    number = await _require_any(session, number_id)
+    if number.channel != "evolution":
+        # linha da Cloud API: daqui so o rastreamento (Pixel, tokens, app,
+        # objetivo -> evento). Credencial da linha fica em Conexão → Cloud API.
+        touched = {k for k, v in payload.model_dump(exclude_unset=True).items() if v not in (None, False)}
+        allowed = set(META_FIELDS) | {"objective_events"}
+        if touched - allowed:
+            raise HTTPException(
+                status_code=400,
+                detail="Linha da Cloud API: edite a conexão em Conexão → Cloud API oficial.",
+            )
+        _apply_meta(number, payload)
+        await session.commit()
+        await session.refresh(number)
+        return serialize(number, await _counts(session, number.id), await _cfg(session, number))
 
     if payload.instance and payload.instance.strip() != number.evo_instance:
         instance = payload.instance.strip()
@@ -446,7 +474,7 @@ async def check_meta_app(
 ):
     """Confere App ID + chave, os tokens (de qual app, tipo, validade,
     permissoes) e se o token da CAPI alcanca o Pixel."""
-    number = await _require(session, number_id)
+    number = await _require_any(session, number_id)
     cfg = await _cfg(session, number)
     if not meta_app.configured(cfg):
         raise HTTPException(status_code=400, detail="Preencha e salve o App ID e a Chave secreta do app.")
@@ -482,7 +510,7 @@ async def meta_test_leads(number_id: int, session: AsyncSession = Depends(get_se
     """Leads de anuncio da linha, para escolher com qual testar o disparo."""
     from app import meta_test
 
-    number = await _require(session, number_id)
+    number = await _require_any(session, number_id)
     return [meta_test.serialize_lead(c) for c in await meta_test.ad_leads(session, number.id)]
 
 
@@ -498,7 +526,7 @@ async def meta_test_fire(number_id: int, payload: MetaTestIn, session: AsyncSess
     from app import meta_test
     from app.services.rules import NO_EVENT, event_name_error
 
-    number = await _require(session, number_id)
+    number = await _require_any(session, number_id)
     event = (payload.event_name or "").strip()
     if event == NO_EVENT or event.startswith("__") or (error := event_name_error(event)):
         raise HTTPException(status_code=400, detail="Escolha um evento para testar." if event.startswith("__") else error)

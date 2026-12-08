@@ -257,7 +257,7 @@ export default function Leads({ onChanged }: { onChanged: () => void }) {
             <Button
               variant="primary"
               size="sm"
-              disabled={numberId === undefined}
+              disabled={numberId === undefined || current?.channel === 'cloud'}
               onClick={async () => {
                 if (numberId === undefined) return
                 await evolutionApi.simulate(numberId, sim)
@@ -269,6 +269,9 @@ export default function Leads({ onChanged }: { onChanged: () => void }) {
             >
               Criar lead simulado
             </Button>
+            {current?.channel === 'cloud' && (
+              <p className="text-[11px] text-ink-500">O simulador cria o lead como se viesse da Evolution: escolha uma linha da Evolution no topo.</p>
+            )}
             {flash && <Banner tone="good">{flash}</Banner>}
           </div>
         )}

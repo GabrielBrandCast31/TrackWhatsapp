@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 
 import { evolutionApi, type EvoInstance } from './api'
 
-/** Linha de WhatsApp selecionada — uma instância da Evolution API.
+/** Linha de WhatsApp selecionada — instância da Evolution API ou linha da Cloud API
+ * (`channel === 'cloud'`). Todas aparecem juntas no seletor do topo.
  *
  * `undefined` = "Todas as linhas": as telas mostram a base inteira e o backend
  * nao filtra nada. Qualquer acao de ESCRITA que precise de uma linha (disparar
@@ -53,7 +54,7 @@ export function NumberProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     setLoading(true)
     try {
-      const rows = await evolutionApi.list()
+      const rows = await evolutionApi.list(true)
       setNumbers(rows)
       setId((prev) => {
         // linha apagada ou nunca escolhida: cai na padrao, nao numa base alheia

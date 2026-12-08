@@ -745,7 +745,9 @@ function WebhookLogs() {
 }
 
 function EvolutionLines({ onChanged }: { onChanged: () => void }) {
-  const { numbers, reload, loading } = useNumber()
+  const { numbers: allLines, reload, loading } = useNumber()
+  // o seletor do topo traz também as linhas da Cloud API; aqui só as da Evolution
+  const numbers = allLines.filter((n) => (n.channel || 'evolution') === 'evolution')
   const [defaults, setDefaults] = useState<EvoDefaults | null>(null)
   const [adding, setAdding] = useState(false)
 

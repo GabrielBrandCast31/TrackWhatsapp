@@ -12,6 +12,7 @@ import {
   type CrmStage,
   type WaNumber,
 } from '../api'
+import { useNumber } from '../numberContext'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { SourceTag } from '../LeadSource'
 import { Badge, Banner, Button, Card, Empty, Field, Input, Select, Toggle } from '../ui'
@@ -443,13 +444,17 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
 
   // linha apagada ou nunca escolhida: cai na primeira Cloud — nunca em "todas",
   // que misturaria as conversas das linhas da Evolution nesta tela
-  const lineId = lines?.some((l) => l.id === numberId) ? numberId : lines?.[0]?.id
+  // linha Cloud escolhida no seletor do topo manda aqui também
+  const globalLine = useNumber()
+  const preferred = lines?.some((l) => l.id === globalLine.numberId) ? globalLine.numberId : numberId
+  const lineId = lines?.some((l) => l.id === preferred) ? preferred : lines?.[0]?.id
   const current = lines?.find((l) => l.id === lineId)
 
   const pickLine = (id: number) => {
     setNumberIdState(id)
     setSelectedId(null)
     remember(LINE_KEY, String(id))
+    if (globalLine.numbers.some((n) => n.id === id)) globalLine.setNumberId(id)
   }
 
   const load = useCallback(async () => {

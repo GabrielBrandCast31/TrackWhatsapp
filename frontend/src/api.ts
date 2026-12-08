@@ -1150,7 +1150,8 @@ export const evolutionApi = {
       method: 'POST',
       body: JSON.stringify({ extend }),
     }),
-  list: () => request<EvoInstance[]>('/api/evolution/instances'),
+  /** `all`: inclui as linhas da Cloud API (seletor do topo, acesso de usuários) */
+  list: (all = false) => request<EvoInstance[]>(`/api/evolution/instances${all ? '?all=true' : ''}`),
   defaults: () => request<EvoDefaults>('/api/evolution/defaults'),
   create: (payload: Record<string, unknown>) =>
     request<EvoInstance>('/api/evolution/instances', { method: 'POST', body: JSON.stringify(payload) }),

@@ -141,7 +141,9 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
   // o evento padrao vai com o WABA. Com Page ID ou ID do Instagram sai tambem o
   // formato `page_id` + ctwa_clid (destino meta_capi_page), que dispensa o WABA —
   // qualquer um dos tres deixa a linha pronta.
-  const hasBusinessId = Boolean(instance.meta_waba_id || instance.meta_page_id || instance.meta_instagram_id)
+  // linha da Cloud API ja tem o WABA na propria conexao (vai no evento sozinho)
+  const cloudWaba = instance.channel === 'cloud' ? instance.meta_business_account_id ?? '' : ''
+  const hasBusinessId = Boolean(instance.meta_waba_id || cloudWaba || instance.meta_page_id || instance.meta_instagram_id)
   const ready = Boolean(instance.meta_dataset_id) && instance.meta_capi_token__set && hasBusinessId
 
   return (
@@ -192,7 +194,7 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
           <Field label="WABA ID (opcional)" hint="Business Manager → Configurações do negócio → Contas → Contas do WhatsApp → clique na conta: o número de identificação. Vai no evento padrão do WhatsApp.">
             <Input
               value={draft.meta_waba_id}
-              placeholder="109876543210987"
+              placeholder={cloudWaba ? `${cloudWaba} (da conexão Cloud API)` : '109876543210987'}
               onChange={(e) => setDraft({ ...draft, meta_waba_id: e.target.value })}
             />
           </Field>
@@ -925,8 +927,8 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
   if (numbers.length === 0) {
     return (
       <Empty>
-        Nenhuma linha cadastrada. Comece na aba <strong className="text-ink-300">Conexão</strong>: URL da Evolution
-        API, apikey e nome da instância.
+        Nenhuma linha cadastrada. Comece na aba <strong className="text-ink-300">Conexão</strong>: uma instância da
+        Evolution API ou uma linha da Cloud API oficial.
       </Empty>
     )
   }

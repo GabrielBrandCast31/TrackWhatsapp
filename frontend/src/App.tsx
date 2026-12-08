@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import AccountBar from './AccountBar'
-import { api, type Stats } from './api'
+import { api, type EvoInstance, type Stats } from './api'
 import { AuthProvider, useAuth } from './authContext'
 import {
   IconBoard,
@@ -75,36 +75,135 @@ function Stat({ label, value, accent }: { label: string; value: string | number;
   )
 }
 
-/** Seletor da linha em uso. Tudo que as abas mostram passa por ele. */
+/** Etiqueta do canal da linha: só a Cloud API leva marca — Evolution é o padrão. */
+function ChannelTag({ line }: { line: EvoInstance }) {
+  if (line.channel !== 'cloud') return null
+  return (
+    <span className="shrink-0 rounded border border-sky-500/40 bg-sky-500/10 px-1 py-px text-[9.5px] font-semibold uppercase tracking-wide text-sky-300">
+      Cloud API
+    </span>
+  )
+}
+
+function lineOnline(line: EvoInstance) {
+  return ['open', 'connected'].includes(line.state ?? '')
+}
+
+/** Seletor da linha em uso — Evolution e Cloud API juntas. Tudo que as abas mostram passa por ele. */
 function NumberPicker() {
   const { numbers, numberId, setNumberId, current, loading } = useNumber()
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  useEffect(() => {
+    if (!open) setQ('')
+  }, [open])
 
   if (loading) return <span className="hidden text-xs text-ink-500 sm:block">carregando linhas…</span>
   if (numbers.length === 0) {
     return <span className="hidden text-xs text-amber-300 sm:block">nenhuma linha — comece em Conexão</span>
   }
 
-  const connected = current && ['open', 'connected'].includes(current.state ?? '')
-  const dot = !current ? 'bg-ink-500' : connected ? 'bg-wa-500' : 'bg-amber-400'
+  const dot = (line: EvoInstance | undefined) =>
+    !line ? 'bg-ink-500' : lineOnline(line) ? 'bg-wa-500' : 'bg-amber-400'
+  const term = q.trim().toLowerCase()
+  const shown = numbers.filter(
+    (n) => !term || `${n.label} ${n.display_phone_number ?? ''} ${n.channel === 'cloud' ? 'cloud api' : 'evolution'}`
+      .toLowerCase()
+      .includes(term),
+  )
+  const pick = (id: number | undefined) => {
+    setNumberId(id)
+    setOpen(false)
+  }
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-ink-800 bg-ink-850 pl-2.5 pr-1 py-1">
-      <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} title={current?.state ?? 'visão consolidada'} />
-      <span className="hidden text-[10px] uppercase tracking-wide text-ink-500 md:block">Linha</span>
-      <select
-        value={numberId ?? 'all'}
-        onChange={(e) => setNumberId(e.target.value === 'all' ? undefined : Number(e.target.value))}
-        className="max-w-[190px] truncate bg-transparent py-0.5 text-sm text-ink-100 focus:outline-none"
+    <div className="relative" ref={box}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="flex max-w-[280px] items-center gap-2 rounded-lg border border-ink-800 bg-ink-850 py-1.5 pl-2.5 pr-2 text-left hover:border-ink-700"
       >
-        {numbers.map((n) => (
-          <option key={n.id} value={n.id}>
-            {n.label}
-            {n.display_phone_number ? ` · ${n.display_phone_number}` : ''}
-            {n.active ? '' : ' (inativa)'}
-          </option>
-        ))}
-        <option value="all">Todas as linhas</option>
-      </select>
+        <span className={`h-2 w-2 shrink-0 rounded-full ${dot(current)}`} title={current?.state ?? 'visão consolidada'} />
+        <span className="hidden text-[10px] uppercase tracking-wide text-ink-500 md:block">Linha</span>
+        <span className="min-w-0 truncate text-sm text-ink-100">{current?.label ?? 'Todas as linhas'}</span>
+        {current && <ChannelTag line={current} />}
+        <span className="shrink-0 text-[10px] text-ink-500">▾</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute right-0 z-40 mt-1.5 w-80 overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl"
+        >
+          {numbers.length > 6 && (
+            <div className="border-b border-ink-800 p-2">
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Buscar linha…"
+                className="w-full rounded-md border border-ink-800 bg-ink-950 px-2.5 py-1.5 text-sm text-ink-100 placeholder:text-ink-600 focus:border-wa-500/60 focus:outline-none"
+              />
+            </div>
+          )}
+          <div className="max-h-[60vh] overflow-y-auto py-1">
+            {shown.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                role="option"
+                aria-selected={n.id === numberId}
+                onClick={() => pick(n.id)}
+                className={`flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-ink-850 ${
+                  n.id === numberId ? 'bg-ink-850' : ''
+                }`}
+              >
+                <span className={`h-2 w-2 shrink-0 rounded-full ${dot(n)}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className={`truncate text-sm ${n.id === numberId ? 'font-semibold text-wa-500' : 'text-ink-100'}`}>
+                      {n.label}
+                    </span>
+                    <ChannelTag line={n} />
+                    {!n.active && <span className="shrink-0 text-[10px] text-ink-500">(inativa)</span>}
+                  </span>
+                  {n.display_phone_number && (
+                    <span className="block truncate font-mono text-[11px] text-ink-500">{n.display_phone_number}</span>
+                  )}
+                </span>
+                {n.id === numberId && <span className="shrink-0 text-xs text-wa-500">✓</span>}
+              </button>
+            ))}
+            {shown.length === 0 && <p className="px-3 py-3 text-xs text-ink-500">Nenhuma linha com “{q}”.</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => pick(undefined)}
+            className={`w-full border-t border-ink-800 px-3 py-2 text-left text-sm hover:bg-ink-850 ${
+              numberId === undefined ? 'font-semibold text-wa-500' : 'text-ink-300'
+            }`}
+          >
+            Todas as linhas
+          </button>
+        </div>
+      )}
     </div>
   )
 }
