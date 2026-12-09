@@ -93,6 +93,9 @@ export default function Conversions({ onChanged }: { onChanged: () => void }) {
   const load = async () => setRows(await api.conversions(numberId))
   useEffect(() => {
     void load()
+    // novos disparos (regras, automatico, teste rapido) aparecem sem recarregar
+    const timer = setInterval(() => void load(), 15000)
+    return () => clearInterval(timer)
   }, [numberId])
 
   return (
@@ -120,6 +123,7 @@ export default function Conversions({ onChanged }: { onChanged: () => void }) {
                     <span className="text-sm font-semibold text-ink-100">{c.event_name}</span>
                     {c.source === 'rule' && <Badge tone="good">palavra-chave</Badge>}
                     {c.source === 'auto' && <Badge tone="info">automático</Badge>}
+                    {c.source === 'teste_rapido' && <Badge tone="info">teste rápido</Badge>}
                     {c.is_test && <Badge tone="warn">teste</Badge>}
                     {c.value !== null && (
                       <Badge tone="info">

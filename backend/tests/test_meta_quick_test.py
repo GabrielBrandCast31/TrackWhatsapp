@@ -103,8 +103,9 @@ async def main():
             async with SessionLocal() as s:
                 row = await s.get(WaNumber, NID)
                 check("código fica salvo para o próximo teste", row.overrides["meta_test_event_code"] == "TEST123")
-                count = (await s.execute(select(func.count(Conversion.id)))).scalar_one()
-                check("nada vai para o histórico de conversões", count == 0, count)
+                convs = (await s.execute(select(Conversion))).scalars().all()
+                check("entra no histórico como teste rápido, com o envio", len(convs) == 1 and convs[0].is_test
+                      and convs[0].source == "teste_rapido" and convs[0].event_id == ev["data"][0]["event_id"], convs)
                 row.overrides = {**row.overrides, "meta_page_id": "PAGE", "meta_instagram_id": "IG"}
                 await s.commit()
 

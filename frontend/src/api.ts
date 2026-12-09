@@ -259,7 +259,7 @@ export type Conversion = {
   currency: string
   note: string | null
   is_test: boolean
-  source?: 'manual' | 'rule' | 'auto'
+  source?: 'manual' | 'rule' | 'auto' | 'teste_rapido'
   rule_id?: number | null
   created_at: string
   dispatches: Dispatch[]

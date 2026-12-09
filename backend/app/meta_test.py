@@ -3,8 +3,9 @@ o rastreamento de um cliente.
 
 Manda o evento de verdade para a Conversions API, mas SEMPRE com o
 `test_event_code`: ele aparece em Gerenciador de Eventos → Testar eventos e nao
-conta para otimizacao nem para relatorio. Nada e gravado no historico de
-conversoes do lead.
+conta para otimizacao nem para relatorio. Com um lead escolhido, o teste entra
+no historico de Conversoes marcado como teste (origem "teste_rapido"), com o
+payload e a resposta de cada formato.
 
 Usa um lead real da linha que veio de anuncio (tem `ctwa_clid`), porque e o
 `ctwa_clid` que o Meta confere no evento de WhatsApp. Sem lead de anuncio ainda,
@@ -23,7 +24,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AdCampaign, Contact, WaNumber
+from app.models import AdCampaign, Contact, Conversion, Dispatch, WaNumber
 from app.services import meta_capi
 from app.services.dispatch import ad_custom_data
 from app.tracking import to_e164
@@ -121,10 +122,11 @@ async def run(
     phone = (contact.phone_e164 or to_e164(contact.wa_id)) if contact else to_e164(number.display_phone_number)
     campaign = await session.get(AdCampaign, contact.source_id) if contact and contact.source_id else None
     now = int(time.time())
+    # um evento so, como no disparo real: os dois formatos com o mesmo event_id
+    event_id = f"teste-{uuid.uuid4().hex[:12]}"
 
     results = []
     for fmt in formats:
-        event_id = f"teste-{uuid.uuid4().hex[:12]}"
         if fmt == "meta_capi":
             payload = meta_capi.build_payload(
                 event_name=event_name, event_id=event_id, ctwa_clid=ctwa_clid, phone=phone,
@@ -149,6 +151,23 @@ async def run(
             row.update(ok=False, http_status=exc.http_status, response=exc.body, error=str(exc),
                        hint=_hint(str(exc)))
         results.append(row)
+
+    if contact is not None:
+        conv = Conversion(
+            contact_id=contact.id, event_name=event_name, event_id=event_id,
+            currency=cfg.get("default_currency") or "BRL", is_test=True, source="teste_rapido",
+            note=f"Teste rápido de disparo (código {test_code}).",
+        )
+        session.add(conv)
+        await session.flush()
+        for row in results:
+            session.add(Dispatch(
+                conversion_id=conv.id, destination=row["format"], status="ok" if row["ok"] else "error",
+                http_status=row.get("http_status"), request_payload=row["payload"],
+                response_body=row["response"] if isinstance(row.get("response"), dict) else {"data": row.get("response")},
+                error=row.get("error"),
+            ))
+        await session.commit()
 
     return {
         "ok": all(r["ok"] for r in results),
