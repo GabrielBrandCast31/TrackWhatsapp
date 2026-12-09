@@ -55,6 +55,7 @@ from app.routers import prospecting as prospecting_router
 from app.routers import rules as rules_router
 from app.routers import superadmin as superadmin_router
 from app.routers import webhook as webhook_router
+from app.routers import tmp_version_test as tmp_version_test_router  # DESCARTAVEL
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
@@ -84,6 +85,7 @@ app.include_router(journeys_router.router, dependencies=_logged_in)
 app.include_router(forms_router.router, dependencies=_logged_in)
 app.include_router(attendance_router.router, dependencies=_logged_in)
 app.include_router(evolution_router.router, dependencies=_logged_in)
+app.include_router(tmp_version_test_router.router, dependencies=_logged_in)  # DESCARTAVEL
 app.include_router(rules_router.router, dependencies=_logged_in)
 app.include_router(crm_router.router, dependencies=_logged_in)
 app.include_router(broadcasts_router.router, dependencies=_logged_in)

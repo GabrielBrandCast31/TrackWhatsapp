@@ -16,6 +16,7 @@ import {
 import EventPicker, { customEventError } from '../EventPicker'
 import { useNumber } from '../numberContext'
 import MetaConnect from './MetaConnect'
+import TmpVersionTest from './TmpVersionTest' // DESCARTAVEL
 import {
   Badge,
   Banner,
@@ -945,6 +946,8 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
       <MetaDestination instance={current} onSaved={refresh} onConfigured={() => setTestNudge((n) => n + 1)} />
 
       <QuickFireTest instance={current} catalog={catalog} nudge={testNudge} />
+
+      <TmpVersionTest numberId={current.id} /> {/* DESCARTAVEL */}
 
       <ObjectiveEvents instance={current} catalog={catalog} onSaved={refresh} />
 
