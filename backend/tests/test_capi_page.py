@@ -84,5 +84,10 @@ try:
 except meta_capi.CapiError:
     check("sem ctwa_clid recusa", True)
 
+# WABA da conexao Cloud API nao entra no evento: so o do Rastreamento
+check("WABA da conexão Cloud não preenche sozinho",
+      meta_capi.business_ids({"wa_business_account_id": "555"})["waba_id"] is None)
+check("WABA do Rastreamento vale", meta_capi.business_ids({"wa_business_account_id": "555", "meta_waba_id": "777"})["waba_id"] == "777")
+
 print(f"\n{ok} ok, {fail} falhas")
 sys.exit(1 if fail else 0)

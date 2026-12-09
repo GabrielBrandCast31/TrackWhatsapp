@@ -180,12 +180,14 @@ def build_page_payload(
 def business_ids(cfg: dict) -> dict:
     """`page_id` / `waba_id` da linha, na forma que `build_payload` recebe.
 
-    O que vale no evento de WhatsApp e o WABA: do campo proprio ou, na linha
-    Cloud API, da credencial da linha. `page_id` segue aqui so para diagnostico.
+    O que vale no evento de WhatsApp e o WABA do campo `meta_waba_id` do
+    Rastreamento. O WABA da conexao Cloud API NAO entra aqui de proposito: o
+    evento so vai com WABA quando ele foi preenchido no rastreamento.
+    `page_id` segue aqui so para diagnostico.
     """
     return {
         "page_id": (cfg.get("meta_page_id") or "").strip() or None,
-        "waba_id": (cfg.get("meta_waba_id") or cfg.get("wa_business_account_id") or "").strip() or None,
+        "waba_id": (cfg.get("meta_waba_id") or "").strip() or None,
     }
 
 

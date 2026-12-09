@@ -141,9 +141,8 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
   // o evento padrao vai com o WABA. Com Page ID ou ID do Instagram sai tambem o
   // formato `page_id` + ctwa_clid (destino meta_capi_page), que dispensa o WABA —
   // qualquer um dos tres deixa a linha pronta.
-  // linha da Cloud API ja tem o WABA na propria conexao (vai no evento sozinho)
-  const cloudWaba = instance.channel === 'cloud' ? instance.meta_business_account_id ?? '' : ''
-  const hasBusinessId = Boolean(instance.meta_waba_id || cloudWaba || instance.meta_page_id || instance.meta_instagram_id)
+  // o WABA da conexao Cloud API nao e usado: so vale o preenchido aqui
+  const hasBusinessId = Boolean(instance.meta_waba_id || instance.meta_page_id || instance.meta_instagram_id)
   const ready = Boolean(instance.meta_dataset_id) && instance.meta_capi_token__set && hasBusinessId
 
   return (
@@ -194,7 +193,7 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
           <Field label="WABA ID (opcional)" hint="Business Manager → Configurações do negócio → Contas → Contas do WhatsApp → clique na conta: o número de identificação. Vai no evento padrão do WhatsApp.">
             <Input
               value={draft.meta_waba_id}
-              placeholder={cloudWaba ? `${cloudWaba} (da conexão Cloud API)` : '109876543210987'}
+              placeholder="109876543210987"
               onChange={(e) => setDraft({ ...draft, meta_waba_id: e.target.value })}
             />
           </Field>
