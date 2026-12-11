@@ -114,6 +114,18 @@ async def main():
         check("falha fica registrada para a tela", st and st["ok"] is False and "Evolution fora" in st["error"], st)
         evolution.send_text = fake_send_text
 
+        # salvar a config enquanto um aviso esta saindo nao pode ser desfeito pelo aviso
+        async def slow_send(cfg, to, text):
+            await http.put("/api/superadmin/settings", headers=H, json={"alert_include_tests": False, "daily_time": "09:30"})
+            return {}
+        evolution.send_text = slow_send
+        await http.post("/api/conversions", headers=H, json={"contact_id": LEAD, "event_name": "Lead", "is_test": False})
+        await settle()
+        st = (await http.get("/api/superadmin/settings", headers=H)).json()
+        check("config salva durante o envio continua valendo", st["alert_include_tests"] is False
+              and st["daily_time"] == "09:30" and st["last_conversion_alert"]["ok"], st)
+        evolution.send_text = fake_send_text
+
         await http.put("/api/superadmin/settings", headers=H, json={"alert_on_conversion": False})
         sent.clear()
         await http.post("/api/conversions", headers=H, json={"contact_id": LEAD, "event_name": "Lead", "is_test": False})

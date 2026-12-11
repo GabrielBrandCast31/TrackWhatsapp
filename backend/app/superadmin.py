@@ -35,6 +35,9 @@ from app.services import evolution
 log = logging.getLogger(__name__)
 
 SETTINGS_KEY = "superadmin"
+# status do ultimo aviso de evento fica numa chave propria: o aviso roda em
+# segundo plano e nunca pode regravar (com leitura velha) a config editavel
+ALERT_STATUS_KEY = "superadmin_conversion_alert"
 
 DEFAULTS: dict = {
     "report_phone": "",          # so digitos, com DDI: 5511999998888
@@ -44,7 +47,6 @@ DEFAULTS: dict = {
     "alert_on_disconnect": True,
     "alert_on_conversion": False,   # aviso a cada evento de conversao disparado
     "alert_include_tests": False,   # tambem os eventos de teste (teste rapido, regra de teste)
-    "last_conversion_alert": None,  # {"at", "ok", "error"} do ultimo aviso de evento
     "last_daily_date": None,     # dia (ISO) do ultimo relatorio diario — nao repete
     "last_sent_at": None,
     "last_error": None,
@@ -74,7 +76,18 @@ async def load_settings(session: AsyncSession) -> dict:
     cfg = dict(DEFAULTS)
     if row and isinstance(row.value, dict):
         cfg.update({k: v for k, v in row.value.items() if k in DEFAULTS})
+    status = await session.get(Setting, ALERT_STATUS_KEY)
+    cfg["last_conversion_alert"] = status.value if status and isinstance(status.value, dict) else None
     return cfg
+
+
+async def _store_alert_status(session: AsyncSession, status: dict) -> None:
+    row = await session.get(Setting, ALERT_STATUS_KEY)
+    if row is None:
+        session.add(Setting(key=ALERT_STATUS_KEY, value=status))
+    else:
+        row.value = status
+    await session.commit()
 
 
 async def _store(session: AsyncSession, patch: dict) -> dict:
@@ -392,10 +405,10 @@ async def _send_conversion_alert(conversion_id: int) -> None:
         now = datetime.now(timezone.utc).isoformat()
         try:
             await send_text(session, text, cfg)
-            await _store(session, {"last_conversion_alert": {"at": now, "ok": True, "error": None}})
+            await _store_alert_status(session, {"at": now, "ok": True, "error": None})
         except Exception as exc:  # noqa: BLE001 — o aviso nunca derruba nada
             log.warning("aviso de evento %s nao saiu: %s", conversion_id, exc)
-            await _store(session, {"last_conversion_alert": {"at": now, "ok": False, "error": str(exc)[:300]}})
+            await _store_alert_status(session, {"at": now, "ok": False, "error": str(exc)[:300]})
 
 
 async def alert_conversion(session: AsyncSession, conv) -> bool:
