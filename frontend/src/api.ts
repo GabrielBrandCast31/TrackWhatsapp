@@ -1333,6 +1333,11 @@ export type SuperSettings = {
   daily_enabled: boolean
   daily_time: string
   alert_on_disconnect: boolean
+  /** aviso a cada evento de conversão disparado por qualquer linha */
+  alert_on_conversion: boolean
+  /** também os eventos de teste */
+  alert_include_tests: boolean
+  last_conversion_alert: { at: string; ok: boolean; error: string | null } | null
   last_sent_at: string | null
   last_error: string | null
 }

@@ -168,6 +168,12 @@ async def run(
                 error=row.get("error"),
             ))
         await session.commit()
+        from app import superadmin
+
+        try:
+            await superadmin.alert_conversion(session, conv)
+        except Exception:  # noqa: BLE001 — aviso nunca derruba o teste
+            pass
 
     return {
         "ok": all(r["ok"] for r in results),

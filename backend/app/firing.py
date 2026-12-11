@@ -5,6 +5,7 @@ quando o atendente responde, e o disparo automatico no primeiro contato. Todos
 passam por aqui, senao a diferenca entre eles vira bug de tracking silencioso.
 """
 
+import logging
 import uuid
 
 from sqlalchemy import func, select
@@ -56,6 +57,13 @@ async def fire_event(
     await session.refresh(conv)
 
     await dispatch_conversion(session, cfg, conv, contact, destinations or enabled_destinations(cfg))
+    # aviso no WhatsApp do dono da plataforma (super admin), se ligado
+    from app import superadmin
+
+    try:
+        await superadmin.alert_conversion(session, conv)
+    except Exception:  # noqa: BLE001 — aviso nunca derruba o disparo
+        logging.getLogger(__name__).exception("aviso de evento nao agendado")
     return conv
 
 

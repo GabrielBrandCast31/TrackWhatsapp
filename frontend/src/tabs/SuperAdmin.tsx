@@ -74,7 +74,9 @@ export default function SuperAdmin() {
       form.sender_number_id !== settings.sender_number_id ||
       form.daily_enabled !== settings.daily_enabled ||
       form.daily_time !== settings.daily_time ||
-      form.alert_on_disconnect !== settings.alert_on_disconnect)
+      form.alert_on_disconnect !== settings.alert_on_disconnect ||
+      form.alert_on_conversion !== settings.alert_on_conversion ||
+      form.alert_include_tests !== settings.alert_include_tests)
 
   const run = async (fn: () => Promise<string>) => {
     setBusy(true)
@@ -96,6 +98,8 @@ export default function SuperAdmin() {
       daily_enabled: form!.daily_enabled,
       daily_time: form!.daily_time,
       alert_on_disconnect: form!.alert_on_disconnect,
+      alert_on_conversion: form!.alert_on_conversion,
+      alert_include_tests: form!.alert_include_tests,
     })
     setSettings(saved)
     setForm(saved)
@@ -204,6 +208,32 @@ export default function SuperAdmin() {
                 onChange={(v) => setForm({ ...form, alert_on_disconnect: v })}
                 label="Avisar na hora quando um cliente cair ou reconectar"
               />
+
+              <div className="space-y-2 rounded-lg border border-ink-800 bg-ink-950/50 p-3">
+                <Toggle
+                  checked={form.alert_on_conversion}
+                  onChange={(v) => setForm({ ...form, alert_on_conversion: v })}
+                  label="Avisar a cada evento de conversão disparado pelos clientes"
+                />
+                <p className="text-[11px] text-ink-500">
+                  Chega com o cliente, o evento, o lead, a origem (anúncio, regra, automático ou manual) e se o Meta aceitou.
+                </p>
+                <Toggle
+                  checked={form.alert_include_tests}
+                  onChange={(v) => setForm({ ...form, alert_include_tests: v })}
+                  label="Incluir eventos de teste (teste rápido e disparos marcados como teste)"
+                />
+                {settings?.last_conversion_alert && (
+                  <p className="text-[11px] text-ink-500">
+                    Último aviso de evento: {when(settings.last_conversion_alert.at)}
+                    {settings.last_conversion_alert.ok ? (
+                      <span className="text-wa-500"> · enviado</span>
+                    ) : (
+                      <span className="text-red-300"> · falhou: {settings.last_conversion_alert.error}</span>
+                    )}
+                  </p>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-2 border-t border-ink-800 pt-4">
                 <Button

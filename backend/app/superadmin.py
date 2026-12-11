@@ -7,7 +7,9 @@ sem abrir o painel, quais estao no ar e quanto cada um esta recebendo. Daqui sai
 * `build_report` — esse retrato em texto de WhatsApp;
 * `send_report`  — manda pro numero configurado, por uma linha da Evolution;
 * `watch`        — laco de fundo: relatorio diario na hora marcada e alerta quando
-                   uma linha cai ou volta.
+                   uma linha cai ou volta;
+* `alert_conversion` — aviso na hora quando um cliente dispara evento de conversao
+                   (liga/desliga em `alert_on_conversion`).
 
 A config mora em `settings` sob a chave propria `superadmin` (nao se mistura com a
 config da plataforma). O envio sai sempre por linha da Evolution: a Cloud API so
@@ -40,11 +42,17 @@ DEFAULTS: dict = {
     "daily_enabled": False,
     "daily_time": "08:00",       # no fuso APP_TIMEZONE
     "alert_on_disconnect": True,
+    "alert_on_conversion": False,   # aviso a cada evento de conversao disparado
+    "alert_include_tests": False,   # tambem os eventos de teste (teste rapido, regra de teste)
+    "last_conversion_alert": None,  # {"at", "ok", "error"} do ultimo aviso de evento
     "last_daily_date": None,     # dia (ISO) do ultimo relatorio diario — nao repete
     "last_sent_at": None,
     "last_error": None,
 }
-EDITABLE = ("report_phone", "sender_number_id", "daily_enabled", "daily_time", "alert_on_disconnect")
+EDITABLE = (
+    "report_phone", "sender_number_id", "daily_enabled", "daily_time", "alert_on_disconnect",
+    "alert_on_conversion", "alert_include_tests",
+)
 
 # quanto tempo entre duas olhadas do laco. 0 desliga (util em teste)
 INTERVAL_SECONDS = int(os.getenv("SUPER_REPORT_POLL_SECONDS", "60"))
@@ -302,6 +310,115 @@ async def send_report(session: AsyncSession) -> dict:
         raise
     await _store(session, {"last_sent_at": datetime.now(timezone.utc).isoformat(), "last_error": None})
     return result
+
+
+# --- aviso de evento de conversao ---------------------------------------------
+
+SOURCE_LABELS = {
+    "manual": "manual (botão)",
+    "rule": "regra de palavra-chave",
+    "auto": "automático no 1º contato",
+    "teste_rapido": "teste rápido",
+}
+DEST_LABELS = {
+    "meta_capi": "Meta (WABA)",
+    "meta_capi_page": "Meta (page_id)",
+    "google_ads": "Google Ads",
+    "webhook": "Webhook",
+}
+
+# tarefas em andamento: guardar a referencia impede o coletor de lixo de cancelar
+_pending: set[asyncio.Task] = set()
+
+
+def build_conversion_alert(conv, contact: Contact, number: WaNumber | None, campaign=None, rule=None) -> str:
+    from app.services.meta_capi import MESSAGING_EVENT_NAMES
+
+    sent = MESSAGING_EVENT_NAMES.get(conv.event_name, conv.event_name)
+    event = conv.event_name if sent == conv.event_name else f"{conv.event_name} ({sent})"
+    who = contact.name or "sem nome"
+    phone = contact.phone_e164 or phones.to_e164(contact.wa_id) or contact.wa_id
+    when = (conv.created_at or datetime.now(timezone.utc))
+    when = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(TZ)
+
+    lines = [
+        f"🎯 *Evento disparado{' (teste)' if conv.is_test else ''}*",
+        f"Cliente: *{number.label if number else 'sem linha'}*",
+        f"Evento: {event}",
+        f"Lead: {who} · {phone}",
+    ]
+    if conv.value is not None:
+        amount = f"{conv.value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        lines.append(f"Valor: {'R$' if (conv.currency or 'BRL') == 'BRL' else conv.currency} {amount}")
+    origin = SOURCE_LABELS.get(conv.source, conv.source)
+    if rule is not None:
+        origin += f" — “{rule.keyword}”"
+    lines.append(f"Origem: {origin}")
+    if campaign is not None and (campaign.campaign_name or campaign.ad_name):
+        lines.append(f"Anúncio: {' / '.join(x for x in (campaign.campaign_name, campaign.ad_name) if x)}")
+    elif contact.ctwa_clid:
+        lines.append("Anúncio: Click to WhatsApp")
+    for d in conv.dispatches or []:
+        label = DEST_LABELS.get(d.destination, d.destination)
+        if d.status == "ok":
+            lines.append(f"✅ {label}: aceito")
+        else:
+            lines.append(f"❌ {label}: {(d.error or d.status or 'falhou')[:140]}")
+    lines.append(when.strftime("%d/%m %H:%M"))
+    return "\n".join(lines)
+
+
+async def _send_conversion_alert(conversion_id: int) -> None:
+    from sqlalchemy.orm import selectinload
+
+    from app.models import AdCampaign, Conversion, KeywordRule
+
+    async with SessionLocal() as session:
+        cfg = await load_settings(session)
+        conv = (
+            await session.execute(
+                select(Conversion)
+                .options(selectinload(Conversion.dispatches), selectinload(Conversion.contact))
+                .where(Conversion.id == conversion_id)
+            )
+        ).scalar_one_or_none()
+        if conv is None or conv.contact is None:
+            return
+        contact = conv.contact
+        number = await session.get(WaNumber, contact.wa_number_id) if contact.wa_number_id else None
+        campaign = await session.get(AdCampaign, contact.source_id) if contact.source_id else None
+        rule = await session.get(KeywordRule, conv.rule_id) if conv.rule_id else None
+        text = build_conversion_alert(conv, contact, number, campaign, rule)
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            await send_text(session, text, cfg)
+            await _store(session, {"last_conversion_alert": {"at": now, "ok": True, "error": None}})
+        except Exception as exc:  # noqa: BLE001 — o aviso nunca derruba nada
+            log.warning("aviso de evento %s nao saiu: %s", conversion_id, exc)
+            await _store(session, {"last_conversion_alert": {"at": now, "ok": False, "error": str(exc)[:300]}})
+
+
+async def alert_conversion(session: AsyncSession, conv) -> bool:
+    """Agenda o aviso no WhatsApp do dono, se ligado. Nao espera o envio.
+
+    Nao avisa conversao do proprio numero que recebe o aviso: a mensagem de aviso
+    entra como conversa na linha que envia e poderia casar com uma regra — sem
+    isso, um aviso geraria outro.
+    """
+    cfg = await load_settings(session)
+    if not cfg.get("alert_on_conversion") or not cfg.get("report_phone"):
+        return False
+    if conv.is_test and not cfg.get("alert_include_tests"):
+        return False
+    contact = await session.get(Contact, conv.contact_id)
+    if contact is None:
+        return False
+    if phones.digits(contact.phone_e164 or contact.wa_id or "") == cfg["report_phone"]:
+        return False
+    task = asyncio.create_task(_send_conversion_alert(conv.id))
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)
+    return True
 
 
 # --- laco de fundo -----------------------------------------------------------

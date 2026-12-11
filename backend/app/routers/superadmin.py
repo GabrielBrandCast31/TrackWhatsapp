@@ -19,6 +19,8 @@ class SettingsIn(BaseModel):
     daily_enabled: bool | None = None
     daily_time: str | None = None
     alert_on_disconnect: bool | None = None
+    alert_on_conversion: bool | None = None
+    alert_include_tests: bool | None = None
 
 
 @router.get("/overview")
