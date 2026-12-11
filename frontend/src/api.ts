@@ -573,7 +573,7 @@ export const numbersApi = {
 // --- CRM da linha: as conversas daquele número ---
 
 /** O funil de atendimento: a ordem é a das etapas e das colunas do kanban. */
-export const CRM_STAGES = ['novo', 'mql', 'conversando', 'agendado', 'compareceu', 'fechado', 'perdido'] as const
+export const CRM_STAGES = ['novo', 'mql', 'conversando', 'agendado', 'compareceu', 'followup', 'fechado', 'perdido'] as const
 export type CrmStage = (typeof CRM_STAGES)[number]
 
 export const CRM_STAGE_LABEL: Record<CrmStage, string> = {
@@ -582,6 +582,7 @@ export const CRM_STAGE_LABEL: Record<CrmStage, string> = {
   conversando: 'Conversando',
   agendado: 'Agendado',
   compareceu: 'Compareceu',
+  followup: 'Follow-up',
   fechado: 'Fechado',
   perdido: 'Perdido',
 }
@@ -593,6 +594,7 @@ export const FUNNEL_LABEL: Record<CrmStage, string> = {
   conversando: 'Continuaram a conversa',
   agendado: 'Agendamento confirmado',
   compareceu: 'Compareceu na clínica',
+  followup: 'Follow-up',
   fechado: 'Fechamento',
   perdido: 'Perdido',
 }

@@ -33,6 +33,7 @@ LABELS = {
     "agendado": "Agendamento confirmado",
     "compareceu": "Compareceu na clínica",
     "fechado": "Fechamento",
+    "followup": "Follow-up",
     "perdido": "Perdido",
 }
 SHORT_LABELS = {
@@ -42,63 +43,72 @@ SHORT_LABELS = {
     "agendado": "Agendado",
     "compareceu": "Compareceu",
     "fechado": "Fechado",
+    "followup": "Follow-up",
     "perdido": "Perdido",
 }
+
+# Etapas fora da ordem do funil: sao estados, nao degraus. O lead guarda os
+# marcos que ja alcancou e os relatorios contam ate onde ele chegou.
+#   followup — esfriou e precisa ser recontatado (manual; automatico tira dele
+#              quando o lead avanca de verdade)
+#   perdido  — saida
+SIDE_STAGES = ("followup", "perdido")
 
 # --- funil de cada cliente (linha) ---------------------------------------
 # As 7 etapas por dentro continuam as mesmas (marcos, regras, IA e relatorios
 # dependem delas). O que cada linha escolhe e o NOME de cada etapa e quais
 # etapas do meio ficam escondidas no kanban. Fica em `overrides["crm_funnel"]`.
-ALL_STAGES = ORDER + ("perdido",)
-HIDEABLE = ("mql", "conversando", "agendado", "compareceu")
+# ordem das colunas do kanban (igual a `models.CONTACT_STAGES`)
+ALL_STAGES = ("novo", "mql", "conversando", "agendado", "compareceu", "followup", "fechado", "perdido")
+HIDEABLE = ("mql", "conversando", "agendado", "compareceu", "followup")
 LABEL_MAX = 32
 
 PRESETS: dict[str, dict] = {
     "clinica": {
         "name": "Clínica / saúde",
-        "labels": dict(SHORT_LABELS),
+        "labels": dict(SHORT_LABELS),  # inclui Follow-up
         "hidden": [],
     },
     "imobiliaria": {
         "name": "Imobiliária",
         "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em atendimento",
                    "agendado": "Visita agendada", "compareceu": "Visitou o imóvel",
-                   "fechado": "Venda / locação", "perdido": "Perdido"},
+                   "fechado": "Venda / locação", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": [],
     },
     "leilao": {
         "name": "Leilão",
         "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em atendimento",
                    "agendado": "Habilitado", "compareceu": "Deu lance",
-                   "fechado": "Arrematou", "perdido": "Perdido"},
+                   "fechado": "Arrematou", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": [],
     },
     "vendas": {
         "name": "Vendas / comercial",
         "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Negociando",
                    "agendado": "Proposta enviada", "compareceu": "Proposta aceita",
-                   "fechado": "Venda fechada", "perdido": "Perdido"},
+                   "fechado": "Venda fechada", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": ["compareceu"],
     },
     "servicos": {
         "name": "Serviços / orçamento",
         "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em conversa",
                    "agendado": "Orçamento enviado", "compareceu": "Visita técnica",
-                   "fechado": "Serviço fechado", "perdido": "Perdido"},
+                   "fechado": "Serviço fechado", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": ["compareceu"],
     },
     "educacao": {
         "name": "Cursos / educação",
         "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em conversa",
                    "agendado": "Aula agendada", "compareceu": "Fez a aula",
-                   "fechado": "Matriculado", "perdido": "Perdido"},
+                   "fechado": "Matriculado", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": [],
     },
     "simples": {
         "name": "Simples",
         "labels": {"novo": "Novo", "mql": "Qualificado", "conversando": "Em atendimento",
                    "agendado": "Agendado", "compareceu": "Compareceu",
-                   "fechado": "Fechado", "perdido": "Perdido"},
+                   "fechado": "Fechado", "followup": "Follow-up", "perdido": "Perdido"},
         "hidden": ["mql", "agendado", "compareceu"],
     },
 }
@@ -180,7 +190,10 @@ def advance(contact: Contact, stage: str, source: str, when: datetime | None = N
     if contact.stage == "perdido" and source != "manual":
         return False
     when = when or _now()
-    if RANK.get(contact.stage, 0) >= RANK[stage]:
+    # em follow-up o lead ja passou por etapas: a referencia e o que ele alcancou,
+    # senao uma sugestao abaixo (ex.: MQL) o puxaria para tras
+    current = reached_rank(contact) if contact.stage == "followup" else RANK.get(contact.stage, 0)
+    if current >= RANK[stage]:
         _stamp_up_to(contact, stage, when)  # etapa ja alcancada: so completa marco que faltava
         return False
     _stamp_up_to(contact, stage, when)

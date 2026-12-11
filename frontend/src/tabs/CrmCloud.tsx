@@ -58,6 +58,7 @@ const STAGE_TONE: Record<CrmStage, 'neutral' | 'info' | 'warn' | 'good' | 'bad'>
   conversando: 'info',
   agendado: 'warn',
   compareceu: 'warn',
+  followup: 'warn',
   fechado: 'good',
   perdido: 'bad',
 }

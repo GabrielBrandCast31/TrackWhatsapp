@@ -84,7 +84,7 @@ async def funnel_view(
             }
         )
 
-    current = {s: 0 for s in (*funnel.ORDER, "perdido")}
+    current = {s: 0 for s in funnel.ALL_STAGES}
     for c in contacts:
         current[c.stage if c.stage in current else "novo"] += 1
 
@@ -245,7 +245,7 @@ async def apply_stage(contact_id: int, payload: ApplyStageIn, session: AsyncSess
     """O atendente aceitou a etapa que a IA sugeriu (vale como mudanca manual)."""
     contact = await session.get(Contact, contact_id)
     access.ensure_contact(contact)
-    if payload.stage not in (*funnel.ORDER, "perdido"):
+    if payload.stage not in funnel.ALL_STAGES:
         raise HTTPException(status_code=400, detail="Etapa inválida.")
     funnel.set_manual(contact, payload.stage)
     await session.commit()

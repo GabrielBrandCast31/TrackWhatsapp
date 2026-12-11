@@ -15,7 +15,8 @@ from httpx import ASGITransport, AsyncClient
 from app import auth
 from app.db import SessionLocal, init_db
 from app.main import app
-from app.models import WaNumber
+from app import funnel
+from app.models import Contact, WaNumber
 
 ok = fail = 0
 
@@ -74,6 +75,32 @@ async def main():
         r = await http.put(f"/api/crm/numbers/{A}/funnel", headers=H, json={"preset": "vendas"})
         check("trocar de predefinição volta aos nomes dela", r.json()["labels"]["agendado"] == "Proposta enviada"
               and r.json()["hidden"] == ["compareceu"], r.json())
+
+        d = r.json()
+        check("Follow-up em todas as predefinições", all(p["labels"].get("followup") for p in d["presets"]), d["presets"])
+        r = await http.put(f"/api/crm/numbers/{A}/funnel", headers=H, json={"preset": "vendas", "hidden": ["followup"]})
+        check("Follow-up pode ser escondido", r.status_code == 200 and "followup" in r.json()["hidden"], r.text)
+
+        # mover para follow-up guarda as etapas alcançadas
+        async with SessionLocal() as s:
+            c = Contact(wa_id="5531900000077", wa_number_id=A)
+            s.add(c)
+            await s.commit()
+            CID = c.id
+        await http.patch(f"/api/crm/contacts/{CID}", headers=H, json={"stage": "agendado"})
+        r = await http.patch(f"/api/crm/contacts/{CID}", headers=H, json={"stage": "followup"})
+        check("move para Follow-up", r.status_code == 200, r.text)
+        async with SessionLocal() as s:
+            c = await s.get(Contact, CID)
+            check("Follow-up mantém os marcos (agendado continua contado)", c.stage == "followup"
+                  and c.scheduled_at is not None and c.mql_at is not None, (c.stage, c.scheduled_at))
+            check("automático abaixo do alcançado não puxa para trás", not funnel.advance(c, "mql", "ai")
+                  and c.stage == "followup")
+            check("automático acima tira do Follow-up", funnel.advance(c, "fechado", "rule") and c.stage == "fechado")
+        pipe = (await http.get(f"/api/crm/pipeline?number_id={A}", headers=H)).json()
+        check("contador do kanban tem Follow-up", "followup" in pipe["stages"], pipe.get("stages"))
+        att = await http.get("/api/attendance/funnel", headers=H)
+        check("relatório de atendimento com lead em Follow-up não quebra", att.status_code == 200, att.text[:200])
 
         r = await http.get(f"/api/crm/numbers/{A}/funnel")
         check("sem login -> 401", r.status_code == 401)

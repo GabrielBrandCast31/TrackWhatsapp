@@ -292,7 +292,7 @@ class TrackingEvent(Base):
 
 # Etapas do CRM de conversa = o funil de atendimento. A ordem aqui e a ordem das
 # colunas do kanban e das etapas do funil (veja app.funnel).
-CONTACT_STAGES = ("novo", "mql", "conversando", "agendado", "compareceu", "fechado", "perdido")
+CONTACT_STAGES = ("novo", "mql", "conversando", "agendado", "compareceu", "followup", "fechado", "perdido")
 
 
 class Message(Base):
