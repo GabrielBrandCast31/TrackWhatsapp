@@ -152,6 +152,37 @@ async def stages():
     return [{"value": s, "label": STAGE_LABELS.get(s, s)} for s in CONTACT_STAGES]
 
 
+class FunnelIn(BaseModel):
+    preset: str
+    labels: dict[str, str] | None = None
+    hidden: list[str] | None = None
+
+
+def _funnel_out(number: WaNumber) -> dict:
+    return {
+        **funnel_service.funnel_config(number.overrides),
+        "presets": [{"id": k, **v} for k, v in funnel_service.PRESETS.items()],
+    }
+
+
+@router.get("/numbers/{number_id}/funnel")
+async def get_funnel(number_id: int, session: AsyncSession = Depends(get_session)):
+    """Funil do kanban desta linha (nomes das etapas e quais ficam escondidas)."""
+    return _funnel_out(await _require_number(session, number_id))
+
+
+@router.put("/numbers/{number_id}/funnel")
+async def save_funnel(number_id: int, payload: FunnelIn, session: AsyncSession = Depends(get_session)):
+    number = await _require_number(session, number_id)
+    try:
+        cleaned = funnel_service.clean_funnel(payload.preset, payload.labels, payload.hidden)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    number.overrides = {**(number.overrides or {}), "crm_funnel": cleaned}
+    await session.commit()
+    return _funnel_out(number)
+
+
 @router.get("/contacts")
 async def list_contacts(
     number_id: int | None = Query(default=None),

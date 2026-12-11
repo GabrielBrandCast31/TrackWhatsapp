@@ -4,7 +4,6 @@ import {
   cloudLinesApi,
   crmApi,
   CRM_STAGES,
-  CRM_STAGE_LABEL,
   type CampaignOverview,
   type CrmContact,
   type CrmContactDetail,
@@ -13,6 +12,7 @@ import {
   type WaNumber,
 } from '../api'
 import { useNumber } from '../numberContext'
+import { FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { SourceTag } from '../LeadSource'
 import { Badge, Banner, Button, Card, Empty, Field, Input, Select, Toggle } from '../ui'
@@ -129,6 +129,7 @@ function ChatWindow({
   const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged, focusId)
   const [info, setInfo] = useState(() => window.matchMedia?.('(min-width: 1280px)').matches ?? false)
   const scroller = useStickToBottom(detail?.messages.length ?? 0, contactId)
+  const { label } = useFunnel()
 
   if (error) return <div className="grid flex-1 place-items-center p-6 text-sm text-red-300">{error}</div>
   if (!detail) return <div className="grid flex-1 place-items-center text-sm text-chat-muted">carregando conversa…</div>
@@ -152,7 +153,7 @@ function ChatWindow({
             <div className="min-w-0">
               <p className="truncate text-[15px] text-chat-text">{who(detail)}</p>
               <p className="truncate text-[12px] text-chat-muted">
-                {phoneLabel(detail)} · {CRM_STAGE_LABEL[detail.stage]}
+                {phoneLabel(detail)} · {label(detail.stage)}
               </p>
             </div>
           </button>
@@ -449,6 +450,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
   const preferred = lines?.some((l) => l.id === globalLine.numberId) ? globalLine.numberId : numberId
   const lineId = lines?.some((l) => l.id === preferred) ? preferred : lines?.[0]?.id
   const current = lines?.find((l) => l.id === lineId)
+  const funnel = useFunnelConfig(lineId)
 
   const pickLine = (id: number) => {
     setNumberIdState(id)
@@ -529,6 +531,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
   }
 
   return (
+    <FunnelProvider value={funnel}>
     <div className="space-y-4">
       <Card
         title={`CRM Cloud API · ${current?.label ?? ''}`}
@@ -581,9 +584,9 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
                 <strong className="text-ink-100">{pipe.unread}</strong> com mensagem não lida
               </span>
               <span className="flex flex-wrap items-center gap-1.5">
-                {CRM_STAGES.map((s) => (
+                {CRM_STAGES.filter((s) => funnel.stages.includes(s) || pipe.stages[s]).map((s) => (
                   <Badge key={s} tone={STAGE_TONE[s]}>
-                    {CRM_STAGE_LABEL[s]}: {pipe.stages[s]}
+                    {funnel.label(s)}: {pipe.stages[s]}
                   </Badge>
                 ))}
               </span>
@@ -625,9 +628,9 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
                   <Field label="Etapa">
                     <Select value={filters.stage} onChange={(e) => setFilters({ ...filters, stage: e.target.value })}>
                       <option value="">Todas</option>
-                      {CRM_STAGES.map((s) => (
+                      {CRM_STAGES.filter((s) => funnel.stages.includes(s) || filters.stage === s).map((s) => (
                         <option key={s} value={s}>
-                          {CRM_STAGE_LABEL[s]}
+                          {funnel.label(s)}
                         </option>
                       ))}
                     </Select>
@@ -711,5 +714,6 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
     </div>
+    </FunnelProvider>
   )
 }

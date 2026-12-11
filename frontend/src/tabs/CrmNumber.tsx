@@ -4,7 +4,6 @@ import {
   api,
   crmApi,
   CRM_STAGES,
-  CRM_STAGE_LABEL,
   OBJECTIVE_EVENT,
   rulesApi,
   type CampaignGroup,
@@ -26,6 +25,7 @@ import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { MessageMedia } from '../MessageMedia'
 import { MessagePayloadToggle } from '../MessagePayload'
 import { useNumber } from '../numberContext'
+import { FunnelPicker, FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
 import {
   Badge,
   Banner,
@@ -341,9 +341,12 @@ function useEventCatalog() {
 
 function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
+  const { label, stages } = useFunnel()
+  // a etapa atual aparece mesmo se estiver escondida no funil desta linha
+  const shown = CRM_STAGES.filter((s) => stages.includes(s) || s === detail.stage)
   return (
     <div className="flex flex-wrap gap-1.5">
-      {CRM_STAGES.map((s) => (
+      {shown.map((s) => (
         <button
           key={s}
           type="button"
@@ -372,7 +375,7 @@ function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () =
               : 'border-ink-700 text-ink-300 hover:border-ink-500 hover:text-ink-100'
           }`}
         >
-          {CRM_STAGE_LABEL[s]}
+          {label(s)}
         </button>
       ))}
     </div>
@@ -909,6 +912,7 @@ const CHIPS: { id: Chip; label: string }[] = [
 
 function ConversationItem({ c, active, onOpen }: { c: CrmContact; active: boolean; onOpen: () => void }) {
   const unread = c.unread_count > 0
+  const { label } = useFunnel()
   return (
     <button
       type="button"
@@ -938,7 +942,7 @@ function ConversationItem({ c, active, onOpen }: { c: CrmContact; active: boolea
         </div>
         <div className="mt-1 flex min-w-0 items-center gap-1.5">
           <SourceTag source={c.source} compact />
-          <span className="shrink-0 text-[10px] text-chat-muted">{CRM_STAGE_LABEL[c.stage]}</span>
+          <span className="shrink-0 text-[10px] text-chat-muted">{label(c.stage)}</span>
         </div>
       </div>
     </button>
@@ -963,6 +967,7 @@ function ChatWindow({
 }) {
   const { detail, load, error } = useContactDetail(contactId, liveTick, onChanged, focusId)
   const { pending, add } = usePending(detail, load)
+  const { label } = useFunnel()
   const [info, setInfo] = useState(() => window.matchMedia?.('(min-width: 1280px)').matches ?? false)
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null)
   const scroller = useStickToBottom((detail?.messages.length ?? 0) + pending.length, contactId)
@@ -995,7 +1000,7 @@ function ChatWindow({
             <div className="min-w-0">
               <p className="truncate text-[15px] text-chat-text">{who(detail)}</p>
               <p className="truncate text-[12px] text-chat-muted">
-                {phoneLabel(detail)} · {CRM_STAGE_LABEL[detail.stage]}
+                {phoneLabel(detail)} · {label(detail.stage)}
               </p>
             </div>
           </button>
@@ -1291,10 +1296,17 @@ function Kanban({
   onOpen: (id: number) => void
 }) {
   const [over, setOver] = useState<CrmStage | null>(null)
+  const { label, stages } = useFunnel()
+  // etapa escondida no funil ainda aparece se tiver lead nela (ninguem some do kanban)
+  const columns = CRM_STAGES.filter((s) => stages.includes(s) || rows.some((c) => c.stage === s))
 
   return (
+    <div className="space-y-2">
+    <div className="flex items-center justify-end">
+      <FunnelPicker />
+    </div>
     <div className="flex gap-3 overflow-x-auto pb-2">
-      {CRM_STAGES.map((stage) => {
+      {columns.map((stage) => {
         const cards = rows.filter((c) => c.stage === stage)
         return (
           <div
@@ -1315,7 +1327,10 @@ function Kanban({
             }`}
           >
             <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-semibold text-ink-100">{CRM_STAGE_LABEL[stage]}</span>
+              <span className="text-xs font-semibold text-ink-100">
+                {label(stage)}
+                {!stages.includes(stage) && <span className="ml-1 font-normal text-ink-500">(escondida)</span>}
+              </span>
               <Badge tone={STAGE_TONE[stage]}>{cards.length}</Badge>
             </div>
 
@@ -1363,6 +1378,7 @@ function Kanban({
         )
       })}
     </div>
+    </div>
   )
 }
 
@@ -1379,6 +1395,7 @@ function Lista({
   selectedId: number | null
   onOpen: (id: number) => void
 }) {
+  const { label } = useFunnel()
   if (rows.length === 0) return <Empty>Nenhuma conversa com esses filtros.</Empty>
   return (
     <div className="overflow-x-auto">
@@ -1411,7 +1428,7 @@ function Lista({
                 </div>
               </td>
               <td className="px-2 py-2.5">
-                <Badge tone={STAGE_TONE[c.stage]}>{CRM_STAGE_LABEL[c.stage]}</Badge>
+                <Badge tone={STAGE_TONE[c.stage]}>{label(c.stage)}</Badge>
               </td>
               <td className="max-w-[260px] px-2 py-2.5">
                 <div className="flex flex-col items-start gap-1">
@@ -1600,6 +1617,7 @@ function CampaignStrip({
 
 export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
   const { numberId, current, numbers, loading } = useNumber()
+  const funnel = useFunnelConfig(numberId)
   const [view, setView] = useState<View>(readView)
   const [rows, setRows] = useState<CrmContact[]>([])
   const [pipe, setPipe] = useState<CrmPipeline | null>(null)
@@ -1716,6 +1734,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
   }
 
   return (
+    <FunnelProvider value={funnel}>
     <div className="space-y-4">
       <Card
         title={`CRM de ${current?.label ?? 'todas as linhas'}`}
@@ -1801,9 +1820,9 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
                 <strong className="text-ink-100">{pipe.from_sync}</strong> trazida(s) da agenda
               </span>
               <span className="flex flex-wrap items-center gap-1.5">
-                {CRM_STAGES.map((s) => (
+                {CRM_STAGES.filter((s) => funnel.stages.includes(s) || pipe.stages[s]).map((s) => (
                   <Badge key={s} tone={STAGE_TONE[s]}>
-                    {CRM_STAGE_LABEL[s]}: {pipe.stages[s]}
+                    {funnel.label(s)}: {pipe.stages[s]}
                   </Badge>
                 ))}
               </span>
@@ -1844,9 +1863,9 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
                   <Field label="Etapa">
                     <Select value={filters.stage} onChange={(e) => setFilters({ ...filters, stage: e.target.value })}>
                       <option value="">Todas</option>
-                      {CRM_STAGES.map((s) => (
+                      {CRM_STAGES.filter((s) => funnel.stages.includes(s) || filters.stage === s).map((s) => (
                         <option key={s} value={s}>
-                          {CRM_STAGE_LABEL[s]}
+                          {funnel.label(s)}
                         </option>
                       ))}
                     </Select>
@@ -1934,6 +1953,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
     </div>
+    </FunnelProvider>
   )
 }
 

@@ -45,6 +45,99 @@ SHORT_LABELS = {
     "perdido": "Perdido",
 }
 
+# --- funil de cada cliente (linha) ---------------------------------------
+# As 7 etapas por dentro continuam as mesmas (marcos, regras, IA e relatorios
+# dependem delas). O que cada linha escolhe e o NOME de cada etapa e quais
+# etapas do meio ficam escondidas no kanban. Fica em `overrides["crm_funnel"]`.
+ALL_STAGES = ORDER + ("perdido",)
+HIDEABLE = ("mql", "conversando", "agendado", "compareceu")
+LABEL_MAX = 32
+
+PRESETS: dict[str, dict] = {
+    "clinica": {
+        "name": "Clínica / saúde",
+        "labels": dict(SHORT_LABELS),
+        "hidden": [],
+    },
+    "imobiliaria": {
+        "name": "Imobiliária",
+        "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em atendimento",
+                   "agendado": "Visita agendada", "compareceu": "Visitou o imóvel",
+                   "fechado": "Venda / locação", "perdido": "Perdido"},
+        "hidden": [],
+    },
+    "leilao": {
+        "name": "Leilão",
+        "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em atendimento",
+                   "agendado": "Habilitado", "compareceu": "Deu lance",
+                   "fechado": "Arrematou", "perdido": "Perdido"},
+        "hidden": [],
+    },
+    "vendas": {
+        "name": "Vendas / comercial",
+        "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Negociando",
+                   "agendado": "Proposta enviada", "compareceu": "Proposta aceita",
+                   "fechado": "Venda fechada", "perdido": "Perdido"},
+        "hidden": ["compareceu"],
+    },
+    "servicos": {
+        "name": "Serviços / orçamento",
+        "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em conversa",
+                   "agendado": "Orçamento enviado", "compareceu": "Visita técnica",
+                   "fechado": "Serviço fechado", "perdido": "Perdido"},
+        "hidden": ["compareceu"],
+    },
+    "educacao": {
+        "name": "Cursos / educação",
+        "labels": {"novo": "Novo lead", "mql": "Qualificado", "conversando": "Em conversa",
+                   "agendado": "Aula agendada", "compareceu": "Fez a aula",
+                   "fechado": "Matriculado", "perdido": "Perdido"},
+        "hidden": [],
+    },
+    "simples": {
+        "name": "Simples",
+        "labels": {"novo": "Novo", "mql": "Qualificado", "conversando": "Em atendimento",
+                   "agendado": "Agendado", "compareceu": "Compareceu",
+                   "fechado": "Fechado", "perdido": "Perdido"},
+        "hidden": ["mql", "agendado", "compareceu"],
+    },
+}
+DEFAULT_PRESET = "clinica"
+CUSTOM = "personalizado"
+
+
+def funnel_config(overrides: dict | None) -> dict:
+    """Funil salvo na linha, completo (as 7 etapas sempre com nome)."""
+    saved = (overrides or {}).get("crm_funnel") or {}
+    preset = saved.get("preset") if saved.get("preset") in PRESETS or saved.get("preset") == CUSTOM else DEFAULT_PRESET
+    base = PRESETS.get(preset, PRESETS[DEFAULT_PRESET])
+    labels = {**base["labels"], **{k: v for k, v in (saved.get("labels") or {}).items() if k in ALL_STAGES and v}}
+    hidden = [s for s in (saved.get("hidden") if "hidden" in saved else base["hidden"]) or [] if s in HIDEABLE]
+    return {"preset": preset, "labels": labels, "hidden": hidden}
+
+
+def clean_funnel(preset: str, labels: dict | None, hidden: list | None) -> dict:
+    """Valida o que a tela mandou. Levanta ValueError com a mensagem para o usuario."""
+    if preset not in PRESETS and preset != CUSTOM:
+        raise ValueError("Predefinição de funil desconhecida.")
+    base = PRESETS.get(preset, PRESETS[DEFAULT_PRESET])
+    out_labels = dict(base["labels"])
+    for key, value in (labels or {}).items():
+        if key not in ALL_STAGES:
+            raise ValueError(f"Etapa desconhecida: {key}")
+        value = str(value or "").strip()
+        if not value:
+            raise ValueError("Toda etapa precisa de um nome.")
+        if len(value) > LABEL_MAX:
+            raise ValueError(f"Nome de etapa com até {LABEL_MAX} caracteres.")
+        out_labels[key] = value
+    out_hidden = base["hidden"] if hidden is None else list(hidden)
+    bad = [s for s in out_hidden if s not in HIDEABLE]
+    if bad:
+        raise ValueError("Só as etapas do meio podem ser escondidas (Novo, Fechado e Perdido ficam sempre).")
+    return {"preset": preset, "labels": out_labels, "hidden": sorted(set(out_hidden), key=ALL_STAGES.index)}
+
+
 # etapa -> coluna do marco
 MILESTONE = {
     "mql": "mql_at",

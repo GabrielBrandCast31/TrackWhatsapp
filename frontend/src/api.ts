@@ -597,6 +597,15 @@ export const FUNNEL_LABEL: Record<CrmStage, string> = {
   perdido: 'Perdido',
 }
 
+/** Funil do kanban de uma linha: nome de cada etapa e as do meio que ficam escondidas. */
+export type CrmFunnel = {
+  preset: string
+  labels: Record<CrmStage, string>
+  hidden: CrmStage[]
+}
+export type CrmFunnelPreset = CrmFunnel & { id: string; name: string }
+export type CrmFunnelResponse = CrmFunnel & { presets: CrmFunnelPreset[] }
+
 export type CrmContact = {
   id: number
   wa_id: string
@@ -815,6 +824,9 @@ export type CrmActivity = {
 }
 
 export const crmApi = {
+  funnel: (numberId: number) => request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`),
+  saveFunnel: (numberId: number, body: { preset: string; labels?: Partial<Record<CrmStage, string>>; hidden?: CrmStage[] }) =>
+    request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`, { method: 'PUT', body: JSON.stringify(body) }),
   stages: () => request<{ value: CrmStage; label: string }[]>('/api/crm/stages'),
   activity: (numberId?: number) =>
     request<CrmActivity>(`/api/crm/activity${qs({ number_id: numberId })}`),

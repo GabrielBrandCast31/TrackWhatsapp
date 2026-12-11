@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 
 import {
   attendanceApi,
-  CRM_STAGE_LABEL,
   duration,
   type AiAnalysis,
   type ContactAttendance,
   type CrmStage,
 } from './api'
+import { useFunnel } from './funnel'
 import { Badge, Banner, Button, when } from './ui'
 
 const TEMP_TONE: Record<string, string> = {
@@ -91,6 +91,8 @@ export function AnalysisBody({
   onApply?: (stage: CrmStage) => void
 }) {
   const canApply = onApply && a.suggested_stage && a.suggested_stage !== currentStage
+  // nome da etapa no funil desta linha (no CRM); fora dele, o padrao
+  const { label } = useFunnel()
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">
@@ -109,12 +111,12 @@ export function AnalysisBody({
         <div className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[12px] text-ink-300">
-              Etapa sugerida: <span className="font-semibold text-ink-100">{a.suggested_stage_label}</span>
+              Etapa sugerida: <span className="font-semibold text-ink-100">{a.suggested_stage ? label(a.suggested_stage as CrmStage) : a.suggested_stage_label}</span>
               {a.applied_stage && <span className="text-wa-500"> · aplicada pela IA</span>}
             </p>
             {canApply && (
               <Button size="sm" onClick={() => onApply(a.suggested_stage as CrmStage)}>
-                mover para {CRM_STAGE_LABEL[a.suggested_stage as CrmStage]}
+                mover para {label(a.suggested_stage as CrmStage)}
               </Button>
             )}
           </div>
