@@ -35,6 +35,7 @@ from urllib.parse import parse_qs, urlparse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import touches
 from app.models import Contact, TrackingEvent, WaNumber
 
 log = logging.getLogger(__name__)
@@ -488,10 +489,13 @@ async def attach_journey(
     is_new: bool,
 ) -> dict | None:
     """Liga a conversa a jornada do site. Devolve o match feito, ou None."""
-    if contact.transaction_id:
-        return None
     arrived_at = arrived_at if arrived_at.tzinfo else arrived_at.replace(tzinfo=timezone.utc)
     tl, protocol = find_reference(text)
+    if contact.transaction_id:
+        # o lead ja tem a jornada dele; uma visita NOVA ao site (outro TL_ID) entra
+        # so na linha do tempo — a jornada ligada e a atribuicao nao mudam
+        await _record_extra_visit(session, contact, tl, protocol, arrived_at)
+        return None
 
     events: list[TrackingEvent] = []
     method, score = None, 0.0
@@ -528,6 +532,7 @@ async def attach_journey(
     last_page = next((e.page_url for e in reversed(events) if e.page_url), None)
     summary["last_page_url"] = last_page
     apply_journey(contact, summary, method, score, arrived_at)
+    await touches.record_site(session, contact, summary, arrived_at)
     log.info("contato %s ligado a jornada %s (%s, %.2f)", contact.id, tl, method, score)
     return {"transaction_id": tl, "match_method": method, "match_score": score, "events": len(events)}
 
@@ -536,9 +541,27 @@ async def link_manually(session: AsyncSession, contact: Contact, tl: str) -> dic
     events = await events_for(session, tl, contact.wa_number_id)
     summary = summarize(events) if events else {"transaction_id": tl}
     summary["last_page_url"] = next((e.page_url for e in reversed(events) if e.page_url), None)
+    if contact.transaction_id and contact.transaction_id != tl:
+        await touches.forget_site(session, contact, contact.transaction_id)
     contact.transaction_id = None  # troca de jornada: a nova vale inteira
     apply_journey(contact, summary, "manual", 1.0, contact.whatsapp_arrived_at or contact.created_at)
+    await touches.record_site(session, contact, summary)
     return summary
+
+
+async def _record_extra_visit(
+    session: AsyncSession, contact: Contact, tl: str | None, protocol: str | None, arrived_at: datetime
+) -> None:
+    if not tl and protocol:
+        stmt = select(TrackingEvent.transaction_id).where(TrackingEvent.protocol == protocol)
+        if contact.wa_number_id is not None:
+            stmt = stmt.where(TrackingEvent.wa_number_id == contact.wa_number_id)
+        tl = (await session.execute(stmt.order_by(TrackingEvent.event_time.desc()).limit(1))).scalar()
+    if not tl or tl == contact.transaction_id:
+        return
+    events = await events_for(session, tl, contact.wa_number_id)
+    summary = summarize(events) if events else {"transaction_id": tl}
+    await touches.record_site(session, contact, summary, arrived_at)
 
 
 def contact_journey_fields(contact: Contact) -> dict:

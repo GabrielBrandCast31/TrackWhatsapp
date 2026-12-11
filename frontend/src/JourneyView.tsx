@@ -7,9 +7,14 @@ import {
   type JourneyEvent,
   type JourneyOrigin,
   type JourneySummary,
+  type CrmStage,
+  type LeadStep,
+  type LeadTimeline,
+  type LeadTouch,
   type MatchMethod,
   type Touch,
 } from './api'
+import { useFunnel } from './funnel'
 import { Badge, Button, Copy, Empty, Info, Input, when } from './ui'
 
 /* -------------------------------------------------------------------------- */
@@ -460,6 +465,116 @@ export function ContactJourney({ contactId, onChanged }: { contactId: number; on
         <Info text="O lead guarda só a referência (TL_ID). A jornada completa é consultada em tracking_events pelo transaction_id." />
       </div>
       {open && <AttributionGrid summary={s} />}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/*  linha do tempo do lead: site e anúncio (com data) -> WhatsApp -> etapas    */
+/* -------------------------------------------------------------------------- */
+
+function dayLabel(iso: string | null) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function touchOrigin(t: { channel: string | null; label: string | null }): JourneyOrigin {
+  return { channel: (t.channel ?? 'utm') as JourneyOrigin['channel'], label: t.label ?? '—' }
+}
+
+function stepText(step: LeadStep, label: (s: CrmStage) => string) {
+  if (step.kind === 'whatsapp') return step.label
+  if (step.kind === 'stage') {
+    const value =
+      step.value != null ? ` · ${step.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}` : ''
+    return `${label(step.stage)}${value}`
+  }
+  return step.label ?? ''
+}
+
+function touchHint(t: LeadTouch) {
+  const d = t.detail
+  if (t.kind === 'site') {
+    const parts = [d.campaign && `campanha ${d.campaign}`, d.landing_page && `entrou em ${d.landing_page}`]
+    if (d.pages) parts.push(`${d.pages} página(s)`)
+    return parts.filter(Boolean).join(' · ')
+  }
+  return [d.headline, d.ad_id && `anúncio ${d.ad_id}`].filter(Boolean).join(' · ')
+}
+
+export function LeadTimelineView({ contactId, refreshKey }: { contactId: number; refreshKey?: string }) {
+  const [data, setData] = useState<LeadTimeline | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const { label } = useFunnel()
+
+  useEffect(() => {
+    let alive = true
+    journeysApi
+      .timeline(contactId)
+      .then((d) => alive && (setData(d), setError(null)))
+      .catch((e: Error) => alive && setError(e.message))
+    return () => {
+      alive = false
+    }
+  }, [contactId, refreshKey])
+
+  if (error) return <p className="text-xs text-red-300">{error}</p>
+  if (!data) return <p className="text-xs text-ink-500">carregando linha do tempo…</p>
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2">
+          <p className="text-[10.5px] uppercase tracking-wide text-ink-500">Primeira origem</p>
+          <div className="mt-1">
+            {data.first_origin ? <OriginChip origin={touchOrigin(data.first_origin)} /> : <span className="text-xs text-ink-500">não identificada</span>}
+          </div>
+          {data.first_origin && <p className="mt-1 text-[11px] text-ink-500">{dayLabel(data.first_origin.at)}</p>}
+        </div>
+        <div className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2">
+          <p className="text-[10.5px] uppercase tracking-wide text-ink-500">Última origem</p>
+          <div className="mt-1">
+            {data.last_origin ? <OriginChip origin={touchOrigin(data.last_origin)} /> : <span className="text-xs text-ink-500">não identificada</span>}
+          </div>
+          {data.last_origin && <p className="mt-1 text-[11px] text-ink-500">{dayLabel(data.last_origin.at)}</p>}
+        </div>
+      </div>
+
+      {data.site_and_ad && (
+        <Badge tone="good">passou pelo site e por anúncio — mesmo lead (mesmo número)</Badge>
+      )}
+
+      <ol className="relative space-y-2.5 border-l border-ink-800 pl-4">
+        {data.steps.map((step, i) => {
+          const media = step.kind === 'site' || step.kind === 'ad'
+          return (
+            <li key={i} className="relative">
+              <span
+                className={`absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-ink-950 ${
+                  step.kind === 'ad' ? 'bg-blue-400' : step.kind === 'site' ? 'bg-sky-300' : step.kind === 'whatsapp' ? 'bg-wa-500' : 'bg-ink-500'
+                }`}
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-[11px] text-ink-500">{dayLabel(step.at)}</span>
+                {media ? (
+                  <OriginChip origin={touchOrigin(step)} />
+                ) : (
+                  <span className="text-[12.5px] text-ink-200">{stepText(step, label)}</span>
+                )}
+                {media && step.inferred && (
+                  <span title="Lead de antes da linha do tempo: data aproximada, montada do que o lead já guardava.">
+                    <Badge tone="neutral">aprox.</Badge>
+                  </span>
+                )}
+              </div>
+              {media && touchHint(step) && <p className="mt-0.5 text-[11px] text-ink-500">{touchHint(step)}</p>}
+            </li>
+          )
+        })}
+      </ol>
+      <p className="text-[11px] leading-relaxed text-ink-500">
+        Só exibição: a atribuição usada nas conversões (anúncio da chegada, gclid do site) continua a mesma.
+      </p>
     </div>
   )
 }

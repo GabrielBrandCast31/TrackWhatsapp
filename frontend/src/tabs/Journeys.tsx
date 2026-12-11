@@ -187,6 +187,64 @@ function ByMethod({ o }: { o: JourneyOverview }) {
   )
 }
 
+function CrossChannelCard({ o }: { o: JourneyOverview }) {
+  const c = o.cross_channel
+  if (!c) return null
+  const total = c.both + c.site_only + c.ad_only
+  const tiles = [
+    { label: 'Site + anúncio', value: c.both, hint: 'mesmo número nos dois caminhos', accent: true },
+    { label: 'Só pelo site', value: c.site_only, hint: 'jornada do site, sem anúncio' },
+    { label: 'Só por anúncio', value: c.ad_only, hint: 'anúncio direto pro WhatsApp' },
+  ]
+  return (
+    <Card
+      title="O mesmo lead no site e no anúncio"
+      subtitle="Quem passou pelo site e também chegou por anúncio de WhatsApp — ligado pelo número"
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        {tiles.map((t) => (
+          <div key={t.label} className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-ink-500">{t.label}</p>
+            <p className={`mt-1 text-2xl font-semibold tabular-nums ${t.accent ? 'text-wa-500' : 'text-ink-100'}`}>
+              {t.value.toLocaleString('pt-BR')}
+              {total > 0 && <span className="ml-1.5 text-xs font-normal text-ink-500">{pct(t.value / total)}</span>}
+            </p>
+            <p className="text-[11px] text-ink-500">{t.hint}</p>
+          </div>
+        ))}
+      </div>
+      {c.both > 0 && (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap gap-4 text-[12px] text-ink-300">
+            <span>
+              site primeiro: <strong className="text-ink-100">{c.site_first}</strong>
+            </span>
+            <span>
+              anúncio primeiro: <strong className="text-ink-100">{c.ad_first}</strong>
+            </span>
+            <span>
+              fecharam: <strong className="text-wa-500">{c.closed}</strong>
+            </span>
+          </div>
+          {c.paths.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Caminhos mais comuns</p>
+              {c.paths.map((p) => (
+                <div key={p.path} className="flex items-center justify-between gap-3 text-[12.5px]">
+                  <span className="truncate text-ink-200">{p.path}</span>
+                  <span className="shrink-0 font-mono text-[11.5px] text-ink-400">
+                    {p.leads} lead(s){p.closed ? <span className="text-wa-500"> · {p.closed} fechou</span> : null}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /* -------------------------------------------------------------------------- */
 /*  lista + detalhe                                                            */
 /* -------------------------------------------------------------------------- */
@@ -383,6 +441,8 @@ export default function Journeys() {
       )}
 
       {overview && <Funnel o={overview} />}
+
+      {overview && <CrossChannelCard o={overview} />}
 
       {overview && (
         <div className="grid gap-5 xl:grid-cols-3">

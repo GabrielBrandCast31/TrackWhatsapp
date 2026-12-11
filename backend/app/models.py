@@ -207,6 +207,29 @@ class Contact(Base):
         return bool(self.ctwa_clid or self.gclid or self.wbraid or self.gbraid)
 
 
+class ContactTouch(Base):
+    """Um ponto de contato do lead com uma midia, com data: visita ao site ou anuncio.
+
+    E so registro para a linha do tempo do lead e o relatorio "site + anuncio".
+    Nada de conversao le daqui: a atribuicao que vai pro Meta/Google continua
+    sendo a do proprio `Contact` (ctwa_clid, gclid, utm), que esta tabela nao altera.
+    """
+
+    __tablename__ = "contact_touches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    wa_number_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))           # site | ad
+    # identifica o toque pra nao gravar o mesmo duas vezes: site:<TL_ID> | ad:<ctwa_clid>
+    key: Mapped[str] = mapped_column(String(600), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    channel: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TrackingEvent(Base):
     """Um evento da jornada do visitante no site — 1 linha por evento.
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import access, journey
+from app import access, journey, touches
 from app.db import get_session
 from app.models import Contact, TrackingEvent, WaNumber
 
@@ -213,6 +213,8 @@ async def overview(
         day = stamp.date().isoformat()
         daily.setdefault(day, {"day": day, "journeys": 0, "clicks": 0, "leads": 0})["leads"] += 1
 
+    cross = await _cross_channel(session, number_id, since, len(leads))
+
     landing: dict[str, int] = {}
     for evs in by_tl.values():
         page = next((e.landing_page for e in evs if e.landing_page), None) or evs[0].page_path or "/"
@@ -238,6 +240,78 @@ async def overview(
             {"page": p, "journeys": n} for p, n in sorted(landing.items(), key=lambda x: -x[1])[:8]
         ],
         "daily": sorted(daily.values(), key=lambda d: d["day"]),
+        "cross_channel": cross,
+    }
+
+
+_CROSS_SAMPLE = 500
+
+
+async def _cross_channel(session: AsyncSession, number_id: int | None, since: datetime, site_leads: int) -> dict:
+    """O mesmo lead (mesmo numero) que passou pelo site E chegou por anuncio.
+
+    `site_leads` sao os leads com jornada do site no periodo; os so-anuncio sao
+    contados a parte. A ordem (site antes ou depois do anuncio) vem dos toques.
+    """
+    in_period = or_(Contact.whatsapp_arrived_at >= since, Contact.created_at >= since)
+    from_ad = or_(Contact.ctwa_clid.is_not(None), Contact.source_id.is_not(None))
+    both = (
+        await session.execute(
+            _scoped(
+                select(Contact).where(in_period, Contact.transaction_id.is_not(None), from_ad),
+                Contact,
+                number_id,
+            ).order_by(Contact.id.desc()).limit(_CROSS_SAMPLE)
+        )
+    ).scalars().all()
+    both_total = (
+        await session.execute(
+            _scoped(
+                select(func.count(Contact.id)).where(in_period, Contact.transaction_id.is_not(None), from_ad),
+                Contact,
+                number_id,
+            )
+        )
+    ).scalar_one()
+    ad_only = (
+        await session.execute(
+            _scoped(
+                select(func.count(Contact.id)).where(in_period, Contact.transaction_id.is_(None), from_ad),
+                Contact,
+                number_id,
+            )
+        )
+    ).scalar_one()
+
+    site_first = ad_first = closed = 0
+    paths: dict[str, dict] = {}
+    for contact in both:
+        media = await touches.media_touches(session, contact)
+        sites = [t for t in media if t["kind"] == "site"]
+        ads = [t for t in media if t["kind"] == "ad"]
+        if not sites or not ads:
+            continue
+        first_site, first_ad = sites[0], ads[0]
+        if touches.parse_at(first_site["at"]) <= touches.parse_at(first_ad["at"]):
+            site_first += 1
+            path = f"{first_site['label']} → {first_ad['label']}"
+        else:
+            ad_first += 1
+            path = f"{first_ad['label']} → {first_site['label']}"
+        slot = paths.setdefault(path, {"path": path, "leads": 0, "closed": 0})
+        slot["leads"] += 1
+        if contact.closed_at:
+            slot["closed"] += 1
+            closed += 1
+
+    return {
+        "both": both_total,
+        "site_only": max(0, site_leads - both_total),
+        "ad_only": ad_only,
+        "site_first": site_first,
+        "ad_first": ad_first,
+        "closed": closed,
+        "paths": sorted(paths.values(), key=lambda p: -p["leads"])[:8],
     }
 
 
@@ -378,6 +452,14 @@ async def contact_journey(contact_id: int, session: AsyncSession = Depends(get_s
     return await _journey_payload(session, contact.transaction_id, contact.wa_number_id, contact)
 
 
+@router.get("/contact/{contact_id}/timeline")
+async def contact_timeline(contact_id: int, session: AsyncSession = Depends(get_session)):
+    """Linha do tempo do lead: visitas ao site e anuncios (com data), WhatsApp e etapas."""
+    contact = await session.get(Contact, contact_id)
+    access.ensure_contact(contact)
+    return await touches.timeline(session, contact)
+
+
 class LinkIn(BaseModel):
     transaction_id: str = Field(min_length=8, max_length=64)
 
@@ -398,6 +480,7 @@ async def link_contact(contact_id: int, payload: LinkIn, session: AsyncSession =
 async def unlink_contact(contact_id: int, session: AsyncSession = Depends(get_session)):
     contact = await session.get(Contact, contact_id)
     access.ensure_contact(contact)
+    await touches.forget_site(session, contact, contact.transaction_id)
     for field in ("transaction_id", "visitor_id", "session_id", "match_method", "match_score", "landing_page", "page_url"):
         setattr(contact, field, None)
     contact.first_utm, contact.last_utm = {}, {}

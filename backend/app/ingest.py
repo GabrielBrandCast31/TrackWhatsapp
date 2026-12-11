@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import broadcasts, campaigns, funnel, journey, numbers, phones, settings_store
+from app import broadcasts, campaigns, funnel, journey, numbers, phones, settings_store, touches
 from app.models import Contact, Message, Prospect, WaNumber, WebhookLog
 from app.tracking import extract, to_e164
 
@@ -320,6 +320,9 @@ async def ingest_payload(
                 broadcasts.register_opt_out(contact, text)
 
                 stamp = _ts(message)
+                # anuncio que trouxe a mensagem entra na linha do tempo do lead — mesmo
+                # de quem ja era lead (a atribuicao do contato em si nao muda)
+                await touches.record_ad(session, contact, attribution, stamp)
                 # jornada do site: o TL_ID (ou protocolo) anexado ao clique liga a
                 # conversa a navegacao — e e dela que vem a UTM de quem chegou pelo site
                 if await journey.attach_journey(session, contact, text, stamp, is_new=created):

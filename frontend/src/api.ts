@@ -1644,6 +1644,54 @@ export type JourneyOverview = {
   by_method: { method: MatchMethod; label: string; leads: number }[]
   landing_pages: { page: string; journeys: number }[]
   daily: { day: string; journeys: number; clicks: number; leads: number }[]
+  cross_channel?: CrossChannel
+}
+
+/** O mesmo lead (mesmo número) que passou pelo site e chegou por anúncio. */
+export type CrossChannel = {
+  both: number
+  site_only: number
+  ad_only: number
+  site_first: number
+  ad_first: number
+  closed: number
+  paths: { path: string; leads: number; closed: number }[]
+}
+
+/** Um ponto de contato do lead com uma mídia: visita ao site ou anúncio. */
+export type LeadTouch = {
+  kind: 'site' | 'ad'
+  at: string | null
+  channel: string | null
+  label: string | null
+  detail: {
+    transaction_id?: string | null
+    landing_page?: string | null
+    campaign?: string | null
+    pages?: number
+    clicked_whatsapp_at?: string | null
+    first_origin?: string | null
+    ad_id?: string | null
+    headline?: string | null
+    source_app?: string | null
+    source_url?: string | null
+    ctwa_clid?: string | null
+  }
+  inferred: boolean
+}
+
+export type LeadStep =
+  | (LeadTouch & { kind: 'site' | 'ad' })
+  | { kind: 'whatsapp'; at: string | null; label: string }
+  | { kind: 'stage'; at: string | null; stage: CrmStage; value?: number }
+
+export type LeadTimeline = {
+  contact_id: number
+  touches: LeadTouch[]
+  steps: LeadStep[]
+  first_origin: Pick<LeadTouch, 'kind' | 'at' | 'channel' | 'label'> | null
+  last_origin: Pick<LeadTouch, 'kind' | 'at' | 'channel' | 'label'> | null
+  site_and_ad: boolean
 }
 
 export type TagSetup = {
@@ -1672,6 +1720,7 @@ export const journeysApi = {
   get: (tl: string, numberId?: number) =>
     request<JourneyDetail>(`/api/journeys/${encodeURIComponent(tl)}${qs({ number_id: numberId })}`),
   forContact: (contactId: number) => request<JourneyDetail>(`/api/journeys/contact/${contactId}`),
+  timeline: (contactId: number) => request<LeadTimeline>(`/api/journeys/contact/${contactId}/timeline`),
   link: (contactId: number, transaction_id: string) =>
     request<JourneyDetail>(`/api/journeys/contact/${contactId}/link`, {
       method: 'POST',

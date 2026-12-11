@@ -17,7 +17,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import funnel, phones
-from app.models import Contact, ConversationAnalysis, Conversion, FormResponse, Message, Prospect
+from app.models import Contact, ContactTouch, ConversationAnalysis, Conversion, FormResponse, Message, Prospect
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ _FILL = (
 )
 # marcos do funil: vale o mais antigo
 _EARLIEST = ("mql_at", "conversation_at", "scheduled_at", "attended_at", "closed_at", "lost_at", "created_at")
-_CHILDREN = (Message, Conversion, ConversationAnalysis, FormResponse, Prospect)
+_CHILDREN = (Message, Conversion, ConversationAnalysis, FormResponse, Prospect, ContactTouch)
 
 
 def _rank(contact: Contact) -> int:

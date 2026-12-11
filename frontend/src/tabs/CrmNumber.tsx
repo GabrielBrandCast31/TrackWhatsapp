@@ -19,7 +19,7 @@ import {
 import { ContactAttendanceCard } from '../AttendanceParts'
 import { ContactFormAnswers } from '../forms/ContactFormAnswers'
 import EventPicker, { customEventError } from '../EventPicker'
-import { ContactJourney } from '../JourneyView'
+import { ContactJourney, LeadTimelineView } from '../JourneyView'
 import { ChannelIcon, ObjectiveChip, SourceDetails, SourceTag } from '../LeadSource'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { MessageMedia } from '../MessageMedia'
@@ -866,6 +866,15 @@ function ContactInfo({
         info="Tempo de resposta desta conversa e a análise do Gemini: nota do atendimento, MQL, etapa sugerida, objeções e próxima ação."
       >
         <ContactAttendanceCard contactId={detail.id} onChanged={() => void refresh()} />
+      </Section>
+      <Section
+        title="Linha do tempo do lead"
+        info="Cada passagem pelo site e cada anúncio que trouxe este mesmo número, com data, seguidos da chegada no WhatsApp e das etapas do funil."
+      >
+        <LeadTimelineView
+          contactId={detail.id}
+          refreshKey={`${detail.stage}|${detail.last_message_at ?? ''}|${detail.attribution.ctwa_clid ?? ''}`}
+        />
       </Section>
       <Section
         title="Jornada no site"
