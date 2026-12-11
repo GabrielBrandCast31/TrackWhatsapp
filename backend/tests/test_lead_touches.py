@@ -170,6 +170,11 @@ async def main():
         sites = [x for x in t["touches"] if x["kind"] == "site"]
         check("a visita nova entra na linha do tempo", len(sites) == 2 and sites[-1]["detail"]["transaction_id"] == TL3)
 
+        print("TL_ID de outra pessoa ou inventado não entra")
+        n0 = await touch_count(a.id)
+        await post(http, [msg("5531988880001", "wamid.A5", "tl=1790195601229_17901956830000", 8)])
+        check("TL_ID sem eventos é ignorado", await touch_count(a.id) == n0)
+
         print("caminho 2: anúncio primeiro, depois o site")
         await post(http, [msg("5531988880002", "wamid.B1", "Oi, vi no Insta", 700, clid="CLID-B")])
         await site_visit(http, "SITEKEY", TL2, 300, {"source": "google", "medium": "organic"})
@@ -200,6 +205,11 @@ async def main():
         check("1 só anúncio", cc.get("ad_only") == 1, cc)
         check("ordem: site antes (2) / anúncio antes (1)", cc.get("site_first") == 2 and cc.get("ad_first") == 1, cc)
         check("caminhos listados", sum(p["leads"] for p in cc.get("paths", [])) == 3, cc.get("paths"))
+
+        print("TL_ID já ligado a outro lead não entra")
+        n0 = await touch_count(a.id)
+        await post(http, [msg("5531988880001", "wamid.A6", f"tl={TL2}", 5)])
+        check("TL_ID de outro lead é ignorado", await touch_count(a.id) == n0)
 
         print("desligar a jornada tira a visita da linha do tempo")
         r = await http.delete(f"/api/journeys/contact/{b.id}/link", headers=H)

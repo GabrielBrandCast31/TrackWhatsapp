@@ -559,9 +559,14 @@ async def _record_extra_visit(
         tl = (await session.execute(stmt.order_by(TrackingEvent.event_time.desc()).limit(1))).scalar()
     if not tl or tl == contact.transaction_id:
         return
+    # so visita real e de ninguem mais: um TL_ID digitado a mao (ou de outro lead)
+    # nao pode enfiar a navegacao de outra pessoa na linha do tempo deste
+    if await _claimed(session, contact.wa_number_id, {tl}, exclude=contact.id):
+        return
     events = await events_for(session, tl, contact.wa_number_id)
-    summary = summarize(events) if events else {"transaction_id": tl}
-    await touches.record_site(session, contact, summary, arrived_at)
+    if not events:
+        return
+    await touches.record_site(session, contact, summarize(events), arrived_at)
 
 
 def contact_journey_fields(contact: Contact) -> dict:
