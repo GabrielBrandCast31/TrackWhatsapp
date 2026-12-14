@@ -72,6 +72,8 @@ export interface LeadFormSettings {
   sheets_secret: string
   /** usa o Pixel e o token da CAPI da linha (aba Rastreamento) */
   use_line_pixel: boolean
+  /** aviso de novo lead também para o número da própria linha */
+  notify_line_number: boolean
 }
 
 export type QualOp = 'is_any' | 'is_none' | 'contains' | 'not_contains' | 'gte' | 'lte' | 'filled' | 'empty'
@@ -272,7 +274,7 @@ export const listFormResponses = async (id: number) => ({
 export const getLinePixel = (numberId: number) =>
   request<{ pixel_id: string; token_set: boolean }>(`/api/forms/line-pixel?number_id=${numberId}`)
 /** Manda o aviso de novo lead com respostas de exemplo (usa o que está na tela, mesmo sem salvar). */
-export const testFormNotify = (p: { wa_number_id: number; phone: string; title: string; fields: LeadFormField[] }) =>
+export const testFormNotify = (p: { wa_number_id: number; phone: string; line_number?: boolean; title: string; fields: LeadFormField[] }) =>
   request<{ ok: boolean }>('/api/forms/test-notify', { method: 'POST', body: JSON.stringify(p) })
 export const testFirstContact = (p: { wa_number_id: number; phone: string; title: string; message: string }) =>
   request<{ ok: boolean }>('/api/forms/test-first-contact', { method: 'POST', body: JSON.stringify(p) })

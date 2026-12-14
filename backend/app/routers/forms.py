@@ -152,6 +152,8 @@ async def line_pixel(number_id: int = Query(...), session: AsyncSession = Depend
 class NotifyTestIn(BaseModel):
     wa_number_id: int | None = None
     phone: str = ""
+    # tambem manda para o numero da propria linha
+    line_number: bool = False
     title: str = ""
     fields: list = []
 
@@ -161,16 +163,23 @@ async def test_notify(payload: NotifyTestIn, session: AsyncSession = Depends(get
     """Manda o aviso de novo lead com respostas de exemplo. Usa o que esta na
     tela (mesmo sem salvar), pra conferir o numero e a instancia antes de publicar."""
     number = await _number(session, payload.wa_number_id)
-    if len(phones.digits(payload.phone)) < 10:
+    if payload.line_number and not forms.line_phone(number):
+        raise HTTPException(
+            status_code=400,
+            detail=f"A linha “{number.label}” ainda não tem número conhecido — conecte o WhatsApp dela primeiro.",
+        )
+    targets = forms.notify_targets(payload.phone, payload.line_number, number)
+    if not targets:
         raise HTTPException(status_code=400, detail="Digite o número que recebe o aviso, com DDD.")
     text = forms.notify_text(payload.title.strip() or "Novo formulário", forms.sample_resumo(payload.fields), test=True)
-    try:
-        await forms.send_notify(session, number, payload.phone, text)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(
-            status_code=502, detail=f"O WhatsApp da linha “{number.label}” não enviou: {str(exc)[:300]}"
-        ) from exc
-    return {"ok": True}
+    for target in targets:
+        try:
+            await forms.send_notify(session, number, target, text)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"O WhatsApp da linha “{number.label}” não enviou: {str(exc)[:300]}"
+            ) from exc
+    return {"ok": True, "sent_to": len(targets)}
 
 
 class FirstContactTestIn(BaseModel):

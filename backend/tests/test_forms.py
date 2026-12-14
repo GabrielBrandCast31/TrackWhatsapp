@@ -104,6 +104,30 @@ async def main():
         r = await http.post("/api/forms/test-notify", headers=nic, json={**tn, "wa_number_id": B})
         check("linha de outro cliente: recusa", r.status_code == 404, r.status_code)
 
+        print("aviso para o número da própria linha")
+        enviados.clear()
+        r = await http.post("/api/forms/test-notify", headers=nic, json={**tn, "phone": "", "line_number": True})
+        check("só a linha: vai pro número da linha", r.status_code == 200 and [e[0] for e in enviados] == ["5531999990000"],
+              (r.text, enviados))
+        enviados.clear()
+        r = await http.post("/api/forms/test-notify", headers=nic, json={**tn, "line_number": True})
+        check("digitado + linha: dois avisos", r.status_code == 200 and sorted(e[0] for e in enviados)
+              == ["5531977776666", "5531999990000"], enviados)
+        enviados.clear()
+        r = await http.post("/api/forms/test-notify", headers=nic,
+                            json={**tn, "phone": "(31) 99999-0000", "line_number": True})
+        check("mesmo número nos dois: um aviso só", r.status_code == 200 and len(enviados) == 1, enviados)
+        from app import forms as forms_mod
+        async with SessionLocal() as s:
+            line_b = await s.get(WaNumber, B)
+        check("linha sem número conhecido fica de fora", forms_mod.notify_targets("", True, line_b) == [])
+        await http.post("/api/auth/users", headers=adm, json={"username": "bia", "password": "bia-senha-1234", "number_ids": [B]})
+        bia = await login(http, "bia", "bia-senha-1234")
+        r = await http.post("/api/forms/test-notify", headers=bia, json={**tn, "wa_number_id": B, "phone": "", "line_number": True})
+        check("linha sem número: explica na tela", r.status_code == 400 and "número" in r.json()["detail"], r.text)
+        r = await http.post("/api/forms/test-notify", headers=nic, json={**tn, "phone": ""})
+        check("sem número e sem a opção: recusa", r.status_code == 400, r.text)
+
         async def broken_send(cfg, to, text):
             raise RuntimeError("instância desconectada")
 

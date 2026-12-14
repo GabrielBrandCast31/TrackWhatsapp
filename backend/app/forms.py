@@ -100,6 +100,9 @@ DEFAULT_SETTINGS = {
     # usa o Pixel/Dataset e o token da CAPI da linha (aba Rastreamento) no lugar
     # dos campos proprios do formulario
     "use_line_pixel": False,
+    # aviso de novo lead tambem para o numero da propria linha (alem do campo
+    # `whatsapp_notify`): cai no "Voce" do WhatsApp do cliente
+    "notify_line_number": False,
 }
 LAYOUTS = ("step", "page")
 PUBLIC_SETTINGS = (
@@ -695,14 +698,14 @@ async def _after_submit(form_id, response_id, clean, labels, nome, phone, email,
         blocked = whatsapp_blocked(qcfg, qualified, verdict)
         disq = ql.disqualified_text(clean_fields(form.fields), verdict, clean)
         skip_notify = qcfg["notify_only_qualified"] and qualified is False and (qcfg["enabled"] or bool(disq))
-        if form.whatsapp_notify and number is not None and not skip_notify:
-            try:
-                await send_notify(
-                    session, number, form.whatsapp_notify,
-                    notify_text(form.title, resumo, qualified=qualified, blocked=blocked, disqualified=disq),
-                )
-            except Exception as exc:  # noqa: BLE001
-                log.warning("formulario %s: aviso no WhatsApp falhou: %s", form.id, exc)
+        targets = notify_targets(form.whatsapp_notify, clean_settings(form.settings)["notify_line_number"], number)
+        if targets and number is not None and not skip_notify:
+            text = notify_text(form.title, resumo, qualified=qualified, blocked=blocked, disqualified=disq)
+            for target in targets:
+                try:
+                    await send_notify(session, number, target, text)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("formulario %s: aviso no WhatsApp (%s) falhou: %s", form.id, target[-4:], exc)
 
         # lead barrado: so uma confirmacao de que o formulario chegou, se ligada
         if blocked and qcfg["notify_lead_unqualified"] and number is not None and phone:
@@ -813,6 +816,26 @@ def notify_text(
     if blocked:
         tag += "\n🚫 Não foi levado ao WhatsApp da linha"
     return f"🔥 *Novo lead no formulário \"{title}\"!*{tag}\n\n{resumo}"
+
+
+def notify_targets(notify_phone: str | None, to_line: bool, number: WaNumber | None) -> list[str]:
+    """Numeros que recebem o aviso de novo lead: o digitado e/ou o da propria linha.
+
+    O mesmo numero nos dois nao recebe o aviso duas vezes. Linha sem numero
+    conhecido (ainda nao conectada) fica de fora.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    candidates = [notify_phone or ""] + ([line_phone(number)] if to_line else [])
+    for raw in candidates:
+        digits = phones.digits(raw)
+        if len(digits) < 10:
+            continue
+        key = phones.to_wa_id(phones.to_e164(digits)) or digits
+        if key not in seen:
+            seen.add(key)
+            out.append(digits)
+    return out
 
 
 async def send_notify(session: AsyncSession, number: WaNumber, phone: str, text: str) -> None:

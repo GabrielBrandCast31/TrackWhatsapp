@@ -67,6 +67,7 @@ export const DEFAULT_SETTINGS: LeadFormSettings = {
   track_journey: true,
   sheets_enabled: false, sheets_url: "", sheets_tab: "Respostas", sheets_secret: "",
   use_line_pixel: false,
+  notify_line_number: false,
 };
 
 /** Igual a FIRST_CONTACT_MESSAGE do backend: vai quando o campo fica vazio. */

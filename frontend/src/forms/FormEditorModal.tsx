@@ -93,8 +93,16 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
   async function sendNotifyTest() {
     setNotifyTest({ busy: true });
     try {
-      await testFormNotify({ wa_number_id: d.wa_number_id, phone: d.whatsapp_notify, title: d.title, fields });
-      setNotifyTest({ busy: false, ok: true, msg: "Mensagem de teste enviada. Confira o WhatsApp desse número." });
+      await testFormNotify({
+        wa_number_id: d.wa_number_id, phone: d.whatsapp_notify, line_number: d.settings.notify_line_number,
+        title: d.title, fields,
+      });
+      setNotifyTest({
+        busy: false, ok: true,
+        msg: d.settings.notify_line_number
+          ? "Mensagem de teste enviada. Confira o WhatsApp da linha (conversa “Você”)" + (d.whatsapp_notify.trim() ? " e o do número digitado." : ".")
+          : "Mensagem de teste enviada. Confira o WhatsApp desse número.",
+      });
     } catch (e) {
       setNotifyTest({ busy: false, ok: false, msg: e instanceof Error ? e.message : "Não foi possível enviar o teste." });
     }
@@ -488,14 +496,14 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
       kw: "qualifiedlead evento conversao meta capi pixel mql crm aviso qualificado",
       body: <QualActions q={d.qualification} onChange={(v) => set("qualification", v)}
         pixelReady={pixelReady}
-        notifySet={!!d.whatsapp_notify.trim()} />,
+        notifySet={!!d.whatsapp_notify.trim() || d.settings.notify_line_number} />,
     },
     {
       id: "qual-destino", cat: "qualificacao", icon: MonitorPlay, title: "Destino de cada lead",
       desc: "Qualificado vai para o WhatsApp na hora; não qualificado pode ficar só na tela final",
       kw: "whatsapp redirecionar bloquear barrar nao qualificado desqualificado destino tela final confirmacao linha comercial",
       body: <QualRouting q={d.qualification} onChange={(v) => set("qualification", v)}
-        settings={d.settings} onSettings={setCfg} notifySet={!!d.whatsapp_notify.trim()}
+        settings={d.settings} onSettings={setCfg} notifySet={!!d.whatsapp_notify.trim() || d.settings.notify_line_number}
         hasDisqualify={fields.some((f) => (f.disqualify || []).length > 0)} />,
     },
     {
@@ -682,12 +690,13 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
       kw: "whatsapp aviso notificacao numero webhook zapier n8n integracao",
       body: (
         <>
-          <Field label="Avisar no WhatsApp" hint="Mensagem com o resumo da resposta, enviada pela instância da própria linha. Vazio = não avisa.">
+          <Field label="Avisar no WhatsApp" hint="Mensagem com o resumo da resposta, enviada pela instância da própria linha. Vazio = não avisa (a não ser que a opção abaixo esteja marcada).">
             <div className="flex gap-2">
               <input className={INPUT} value={d.whatsapp_notify} placeholder="31 99999-9999"
                 onChange={(e) => { set("whatsapp_notify", e.target.value); setNotifyTest({ busy: false }); }} />
               <button type="button" onClick={() => void sendNotifyTest()}
-                disabled={notifyTest.busy || d.whatsapp_notify.replace(/\D/g, "").length < 10 || !d.wa_number_id}
+                disabled={notifyTest.busy || !d.wa_number_id
+                  || (d.whatsapp_notify.replace(/\D/g, "").length < 10 && !d.settings.notify_line_number)}
                 title="Envia agora um aviso com respostas de exemplo para este número"
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-ink-700 px-3 text-xs font-medium text-ink-200 transition-colors hover:bg-white/5 disabled:opacity-40">
                 {notifyTest.busy ? <Loader2 className="size-3.5 animate-spin" /> : <Bell className="size-3.5" />}
@@ -700,6 +709,18 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
                 {notifyTest.msg}
               </p>
             )}
+            <label className="mt-2.5 flex cursor-pointer items-start gap-2.5">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-wa-500"
+                checked={d.settings.notify_line_number}
+                onChange={(e) => { setCfg({ notify_line_number: e.target.checked }); setNotifyTest({ busy: false }); }} />
+              <span>
+                <span className="block text-sm text-ink-200">Enviar também para o número da própria linha</span>
+                <span className="block text-[11px] text-ink-400">
+                  O aviso chega no WhatsApp da linha, na conversa “Você” (mensagem para si mesmo). Funciona
+                  junto com o número acima — se for o mesmo, chega uma vez só.
+                </span>
+              </span>
+            </label>
           </Field>
           <Field label="Webhook (opcional)"
             hint="Enviamos um POST com a resposta em JSON assim que o lead chega — Zapier, Make, n8n ou seu CRM.">
