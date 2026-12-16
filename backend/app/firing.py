@@ -77,3 +77,57 @@ async def already_fired(session: AsyncSession, contact_id: int, rule_id: int) ->
         )
     ).scalar_one()
     return bool(count)
+
+
+# --- disparo ao fechar a venda no funil -------------------------------------
+
+CLOSE_SOURCE = "etapa"   # Conversion.source dos eventos disparados pelo movimento no funil
+DEFAULT_MQL_EVENT = "QualifiedLead"
+
+
+def close_events_config(overrides: dict | None) -> dict:
+    """O que sai quando o atendente move o lead para o fechamento (aba Rastreamento)."""
+    raw = (overrides or {}).get("close_events") or {}
+    name = str(raw.get("mql_event") or DEFAULT_MQL_EVENT).strip() or DEFAULT_MQL_EVENT
+    return {
+        "purchase": bool(raw.get("purchase", True)),
+        "mql": bool(raw.get("mql", True)),
+        "mql_event": name,
+    }
+
+
+async def _has_event(session: AsyncSession, contact_id: int, event_name: str, source: str | None = None) -> bool:
+    stmt = select(func.count(Conversion.id)).where(
+        Conversion.contact_id == contact_id, Conversion.event_name == event_name, Conversion.is_test.is_(False)
+    )
+    if source:
+        stmt = stmt.where(Conversion.source == source)
+    return bool((await session.execute(stmt)).scalar_one())
+
+
+async def fire_on_close(
+    session: AsyncSession, cfg: dict, contact: Contact, overrides: dict | None, value: float | None
+) -> list[Conversion]:
+    """Lead movido A MAO para o fechamento: Purchase com o valor da venda e o evento de MQL.
+
+    Sem duplicar: o Purchase do funil sai uma vez por lead (ir e voltar de etapa
+    nao manda outra venda pro Meta) e o MQL so sai se o lead ainda nao tem um.
+    Purchase so sai com valor — venda sem valor nao alimenta a otimizacao.
+    """
+    conf = close_events_config(overrides)
+    fired: list[Conversion] = []
+    if conf["mql"] and not await _has_event(session, contact.id, conf["mql_event"]):
+        fired.append(
+            await fire_event(
+                session, cfg, contact, event_name=conf["mql_event"], source=CLOSE_SOURCE,
+                note="Automático: lead movido para o fechamento no funil.",
+            )
+        )
+    if conf["purchase"] and value and value > 0 and not await _has_event(session, contact.id, "Purchase", CLOSE_SOURCE):
+        fired.append(
+            await fire_event(
+                session, cfg, contact, event_name="Purchase", value=value, source=CLOSE_SOURCE,
+                note="Automático: venda fechada no funil, com o valor informado.",
+            )
+        )
+    return fired

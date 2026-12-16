@@ -62,6 +62,18 @@ export function askMoney(question: string): number | null | undefined {
   return raw.trim() && Number.isFinite(n) ? n : undefined
 }
 
+/** Texto do que saiu sozinho ao mover para o fechamento ("" se nada). */
+export function autoEventsText(events: { event_name: string; value: number | null; ok: boolean }[] | undefined): string {
+  if (!events?.length) return ''
+  const parts = events.map(
+    (e) =>
+      `${e.event_name}${e.value ? ` (${e.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})` : ''}${
+        e.ok ? '' : ' — veja o envio em Conversões'
+      }`,
+  )
+  return `Disparado automaticamente: ${parts.join(', ')}.`
+}
+
 export const FunnelProvider = Ctx.Provider
 export const useFunnel = () => useContext(Ctx)
 

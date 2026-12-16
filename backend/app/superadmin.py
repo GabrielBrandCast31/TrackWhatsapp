@@ -341,6 +341,7 @@ SOURCE_LABELS = {
     "rule": "regra de palavra-chave",
     "auto": "automático no 1º contato",
     "teste_rapido": "teste rápido",
+    "etapa": "venda fechada no funil (automático)",
 }
 DEST_LABELS = {
     "meta_capi": "Meta (WABA)",

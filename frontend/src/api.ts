@@ -626,6 +626,8 @@ export type CrmContact = {
   conversion_value?: number
   /** valor do orçamento/proposta enviado */
   quote_value?: number | null
+  /** só na resposta da mudança de etapa: eventos que saíram sozinhos (fechamento) */
+  auto_events?: { event_name: string; value: number | null; ok: boolean }[]
   note: string | null
   origin: 'webhook' | 'sync' | 'simulado' | string
   unread_count: number
@@ -832,6 +834,9 @@ export type CrmActivity = {
 /** Evento personalizado da linha (aba Rastreamento) — aparece no “Escolher evento” do CRM. */
 export type LineCustomEvent = { name: string; label: string; value: number | null }
 
+/** O que dispara sozinho quando o lead é movido à mão para o fechamento. */
+export type CloseEventsConfig = { purchase: boolean; mql: boolean; mql_event: string }
+
 export const crmApi = {
   customEvents: (numberId: number) =>
     request<{ events: LineCustomEvent[] }>(`/api/crm/numbers/${numberId}/custom-events`),
@@ -840,6 +845,9 @@ export const crmApi = {
       method: 'PUT',
       body: JSON.stringify({ events }),
     }),
+  closeEvents: (numberId: number) => request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`),
+  saveCloseEvents: (numberId: number, body: CloseEventsConfig) =>
+    request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`, { method: 'PUT', body: JSON.stringify(body) }),
   /** Relatório comercial (Excel) da semana que começa em `start` (AAAA-MM-DD); sem ela, últimos 7 dias. */
   commercialReport: (numberId: number | undefined, start: string | undefined, filename: string) =>
     download(`/api/crm/reports/commercial.xlsx${qs({ number_id: numberId, start })}`, filename),

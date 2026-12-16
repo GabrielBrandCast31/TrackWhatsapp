@@ -25,6 +25,7 @@ from app import funnel as funnel_service
 from app import journey as journey_service
 from app import crm as crm_service
 from app import crm_search, reports
+from app.firing import close_events_config, fire_on_close
 from app.services import rules as rules_engine
 from app import media as media_service
 from app import numbers as numbers_service
@@ -245,6 +246,34 @@ async def save_custom_events(number_id: int, payload: CustomEventsIn, session: A
     number.overrides = {**(number.overrides or {}), "custom_events": cleaned}
     await session.commit()
     return {"events": cleaned}
+
+
+class CloseEventsIn(BaseModel):
+    purchase: bool = True
+    mql: bool = True
+    mql_event: str = "QualifiedLead"
+
+
+@router.get("/numbers/{number_id}/close-events")
+async def get_close_events(number_id: int, session: AsyncSession = Depends(get_session)):
+    """O que dispara sozinho quando o lead é movido à mão para o fechamento."""
+    number = await _require_number(session, number_id)
+    return close_events_config(number.overrides)
+
+
+@router.put("/numbers/{number_id}/close-events")
+async def save_close_events(number_id: int, payload: CloseEventsIn, session: AsyncSession = Depends(get_session)):
+    number = await _require_number(session, number_id)
+    name = payload.mql_event.strip()
+    error = rules_engine.event_name_error(name)
+    if error or name.startswith("__"):
+        raise HTTPException(status_code=400, detail=f"Evento de MQL: {error or 'nome reservado.'}")
+    number.overrides = {
+        **(number.overrides or {}),
+        "close_events": {"purchase": payload.purchase, "mql": payload.mql, "mql_event": name},
+    }
+    await session.commit()
+    return close_events_config(number.overrides)
 
 
 @router.get("/numbers/{number_id}/funnel")
@@ -775,10 +804,12 @@ async def patch_contact(
     contact = await session.get(Contact, contact_id)
     access.ensure_contact(contact)
 
+    closed_now = False
     if payload.stage is not None:
         if payload.stage not in CONTACT_STAGES:
             raise HTTPException(status_code=400, detail=f"Etapa inválida: {payload.stage}")
         if payload.stage != contact.stage:
+            closed_now = payload.stage == "fechado"
             funnel_service.set_manual(contact, payload.stage, payload.deal_value)
     if payload.deal_value is not None and (payload.stage or contact.stage) == "fechado":
         contact.deal_value = payload.deal_value
@@ -794,8 +825,30 @@ async def patch_contact(
         contact.unread_count = 0
 
     await session.commit()
+
+    # moveu a mao para o fechamento: Purchase com o valor da venda + evento de MQL
+    auto_events: list[dict] = []
+    if closed_now and contact.wa_number_id is not None:
+        number = await session.get(WaNumber, contact.wa_number_id)
+        try:
+            fired = await fire_on_close(
+                session, await _cfg(session, number), contact, number.overrides, contact.deal_value
+            )
+            for conv in fired:
+                await session.refresh(conv, ["dispatches"])
+                auto_events.append({
+                    "event_name": conv.event_name,
+                    "value": conv.value,
+                    "ok": bool(conv.dispatches) and all(d.status == "ok" for d in conv.dispatches),
+                })
+        except Exception:  # noqa: BLE001 — o movimento no funil vale mesmo se o envio falhar
+            log.exception("contato %s: disparo automatico do fechamento falhou", contact.id)
+            auto_events.append({"event_name": "erro", "value": None, "ok": False})
+
     await session.refresh(contact)
-    return (await _serialize_many(session, [contact]))[0]
+    out = (await _serialize_many(session, [contact]))[0]
+    out["auto_events"] = auto_events
+    return out
 
 
 @router.post("/sync")

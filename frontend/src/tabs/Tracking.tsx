@@ -7,6 +7,7 @@ import {
   type CampaignOverview,
   type EvoInstance,
   type KeywordRule,
+  type CloseEventsConfig,
   type LineCustomEvent,
   type MetaAppCheck,
   type MetaTestLead,
@@ -994,6 +995,88 @@ function LineCustomEvents({ numberId }: { numberId: number }) {
   )
 }
 
+/** O que sai sozinho quando o atendente move o lead para o fechamento. */
+function CloseEvents({ numberId }: { numberId: number }) {
+  const [saved, setSaved] = useState<CloseEventsConfig | null>(null)
+  const [draft, setDraft] = useState<CloseEventsConfig | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+
+  useEffect(() => {
+    setSaved(null)
+    setMsg(null)
+    crmApi
+      .closeEvents(numberId)
+      .then((c) => {
+        setSaved(c)
+        setDraft(c)
+      })
+      .catch((e: Error) => setMsg({ tone: 'bad', text: e.message }))
+  }, [numberId])
+
+  if (!saved || !draft) return msg ? <Banner tone={msg.tone}>{msg.text}</Banner> : null
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  const nameError = draft.mql ? customEventError(draft.mql_event) : null
+
+  return (
+    <Card
+      title="Ao fechar a venda no funil"
+      subtitle="Quando você move o lead à mão para a etapa de fechamento (Serviço fechado, Venda fechada…)."
+    >
+      <div className="space-y-3">
+        <Toggle
+          checked={draft.purchase}
+          onChange={(v) => setDraft({ ...draft, purchase: v })}
+          label="Disparar Purchase com o valor da venda informado"
+        />
+        <div className="space-y-1.5">
+          <Toggle
+            checked={draft.mql}
+            onChange={(v) => setDraft({ ...draft, mql: v })}
+            label="Disparar o evento de MQL"
+          />
+          {draft.mql && (
+            <div className="max-w-xs">
+              <Input
+                value={draft.mql_event}
+                maxLength={50}
+                onChange={(e) => setDraft({ ...draft, mql_event: e.target.value.replace(/\s+/g, '') })}
+              />
+              {nameError && <p className="mt-1 text-[11px] text-red-300">{nameError}</p>}
+            </div>
+          )}
+        </div>
+        <p className="max-w-3xl text-[11px] leading-relaxed text-ink-500">
+          Saem de verdade (não como teste), uma vez por lead: ir e voltar de etapa não manda outra venda, e o MQL não
+          sai de novo para quem já tem. Purchase só sai com valor. Editar o valor depois não dispara de novo.
+        </p>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy || !dirty || Boolean(nameError)}
+          onClick={async () => {
+            setBusy(true)
+            setMsg(null)
+            try {
+              const c = await crmApi.saveCloseEvents(numberId, draft)
+              setSaved(c)
+              setDraft(c)
+              setMsg({ tone: 'good', text: 'Salvo.' })
+            } catch (e) {
+              setMsg({ tone: 'bad', text: (e as Error).message })
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {busy ? 'salvando…' : 'Salvar'}
+        </Button>
+        {msg && <Banner tone={msg.tone}>{msg.text}</Banner>}
+      </div>
+    </Card>
+  )
+}
+
 export default function Tracking({ onChanged }: { onChanged: () => void }) {
   const { numberId, current, numbers, reload, loading } = useNumber()
   const [catalog, setCatalog] = useState<RuleCatalog | null>(null)
@@ -1054,6 +1137,8 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
       <TmpVersionTest numberId={current.id} /> {/* DESCARTAVEL */}
 
       <LineCustomEvents numberId={current.id} />
+
+      <CloseEvents numberId={current.id} />
 
       <ObjectiveEvents instance={current} catalog={catalog} onSaved={refresh} />
 

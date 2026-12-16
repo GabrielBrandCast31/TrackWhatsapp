@@ -12,7 +12,7 @@ import {
   type WaNumber,
 } from '../api'
 import { useNumber } from '../numberContext'
-import { FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
+import { autoEventsText, FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { CommercialReportButton } from '../CommercialReport'
 import { SourceTag } from '../LeadSource'
@@ -431,6 +431,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
   const [filters, setFilters] = useState({ q: '', stage: '', onlyAttributed: false, source: '' })
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [live, setLive] = useState(() => read(LIVE_KEY) !== '0')
   const [liveTick, setLiveTick] = useState(0)
   const [liveAt, setLiveAt] = useState<Date | null>(null)
@@ -506,7 +507,9 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
   const move = async (id: number, stage: CrmStage, extra: Record<string, number> = {}) => {
     setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {
-      await crmApi.patch(id, { stage, ...extra })
+      const res = await crmApi.patch(id, { stage, ...extra })
+      const fired = autoEventsText(res.auto_events)
+      setNotice(fired || null)
       await refresh()
     } catch (e) {
       setMsg((e as Error).message)
@@ -656,6 +659,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
           )}
 
           {msg && <Banner tone="bad">{msg}</Banner>}
+          {notice && <Banner tone="good">{notice}</Banner>}
         </div>
       </Card>
 

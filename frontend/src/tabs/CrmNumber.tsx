@@ -27,7 +27,7 @@ import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { MessageMedia } from '../MessageMedia'
 import { MessagePayloadToggle } from '../MessagePayload'
 import { useNumber } from '../numberContext'
-import { askMoney, FunnelPicker, FunnelProvider, isQuoteStage, useFunnel, useFunnelConfig } from '../funnel'
+import { askMoney, autoEventsText, FunnelPicker, FunnelProvider, isQuoteStage, useFunnel, useFunnelConfig } from '../funnel'
 import {
   Badge,
   Banner,
@@ -392,6 +392,7 @@ function StageValues({ detail, onChanged }: { detail: CrmContact; onChanged: () 
 
 function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
+  const [fired, setFired] = useState('')
   const { label, stages } = useFunnel()
   // a etapa atual aparece mesmo se estiver escondida no funil desta linha
   const shown = CRM_STAGES.filter((s) => stages.includes(s) || s === detail.stage)
@@ -408,7 +409,8 @@ function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () =
             if (extra === null) return
             setBusy(true)
             try {
-              await crmApi.patch(detail.id, { stage: s, ...extra })
+              const res = await crmApi.patch(detail.id, { stage: s, ...extra })
+              setFired(autoEventsText(res.auto_events))
               await onChanged()
             } finally {
               setBusy(false)
@@ -423,6 +425,7 @@ function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () =
           {label(s)}
         </button>
       ))}
+      {fired && <p className="w-full pt-1 text-[11px] text-wa-500">{fired}</p>}
     </div>
   )
 }
@@ -1800,7 +1803,9 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
     // otimista: o card muda de coluna na hora, e o servidor confirma depois
     setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {
-      await crmApi.patch(id, { stage, ...extra })
+      const res = await crmApi.patch(id, { stage, ...extra })
+      const fired = autoEventsText(res.auto_events)
+      if (fired) setMsg({ tone: 'good', text: fired })
       await refresh()
     } catch (e) {
       setMsg({ tone: 'bad', text: (e as Error).message })
