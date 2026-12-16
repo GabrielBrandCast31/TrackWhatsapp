@@ -1000,6 +1000,15 @@ function CloseEvents({ numberId }: { numberId: number }) {
   const [draft, setDraft] = useState<CloseEventsConfig | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+  // nome da etapa de orçamento/proposta no funil desta linha
+  const [quoteLabel, setQuoteLabel] = useState('Agendado')
+
+  useEffect(() => {
+    crmApi
+      .funnel(numberId)
+      .then((f) => setQuoteLabel(f.labels.agendado || 'Agendado'))
+      .catch(() => setQuoteLabel('Agendado'))
+  }, [numberId])
 
   useEffect(() => {
     setSaved(null)
@@ -1015,12 +1024,13 @@ function CloseEvents({ numberId }: { numberId: number }) {
 
   if (!saved || !draft) return msg ? <Banner tone={msg.tone}>{msg.text}</Banner> : null
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
-  const nameError = draft.mql ? customEventError(draft.mql_event) : null
+  const usesMql = draft.mql || draft.mql_on_quote
+  const nameError = usesMql ? customEventError(draft.mql_event) : null
 
   return (
     <Card
-      title="Ao fechar a venda no funil"
-      subtitle="Quando você move o lead à mão para a etapa de fechamento (Serviço fechado, Venda fechada…)."
+      title="Eventos automáticos do funil"
+      subtitle="O que sai sozinho quando você move o lead à mão no kanban: no fechamento (Serviço fechado, Venda fechada…) e, se quiser, no orçamento."
     >
       <div className="space-y-3">
         <Toggle
@@ -1034,7 +1044,23 @@ function CloseEvents({ numberId }: { numberId: number }) {
             onChange={(v) => setDraft({ ...draft, mql: v })}
             label="Disparar o evento de MQL"
           />
-          {draft.mql && (
+          <label className="flex cursor-pointer items-start gap-2.5 pl-1">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-wa-500"
+              checked={draft.mql_on_quote}
+              onChange={(e) => setDraft({ ...draft, mql_on_quote: e.target.checked })}
+            />
+            <span>
+              <span className="block text-sm text-ink-200">
+                Disparar o MQL também ao mover para “{quoteLabel}”
+              </span>
+              <span className="block text-[11px] text-ink-500">
+                Quem recebe o MQL aqui não recebe de novo no fechamento — lá sai só o Purchase.
+              </span>
+            </span>
+          </label>
+          {usesMql && (
             <div className="max-w-xs">
               <Input
                 value={draft.mql_event}

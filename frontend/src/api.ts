@@ -835,7 +835,7 @@ export type CrmActivity = {
 export type LineCustomEvent = { name: string; label: string; value: number | null }
 
 /** O que dispara sozinho quando o lead é movido à mão para o fechamento. */
-export type CloseEventsConfig = { purchase: boolean; mql: boolean; mql_event: string }
+export type CloseEventsConfig = { purchase: boolean; mql: boolean; mql_event: string; mql_on_quote: boolean }
 
 export const crmApi = {
   customEvents: (numberId: number) =>

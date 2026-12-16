@@ -62,7 +62,8 @@ async def main():
 
         print("padrão")
         cfg = (await http.get(f"/api/crm/numbers/{L}/close-events", headers=H)).json()
-        check("ligado por padrão, MQL = QualifiedLead", cfg == {"purchase": True, "mql": True, "mql_event": "QualifiedLead"}, cfg)
+        check("ligado por padrão, MQL = QualifiedLead; no orçamento desligado",
+              cfg == {"purchase": True, "mql": True, "mql_event": "QualifiedLead", "mql_on_quote": False}, cfg)
 
         print("venda com valor")
         r = await http.patch(f"/api/crm/contacts/{A}", headers=H, json={"stage": "fechado", "deal_value": 2500})
@@ -96,6 +97,30 @@ async def main():
         print("outras etapas não disparam")
         await http.patch(f"/api/crm/contacts/{D}", headers=H, json={"stage": "agendado", "quote_value": 700})
         check("orçamento não dispara nada", await events(D) == [])
+
+        print("MQL no orçamento")
+        async with SessionLocal() as s:
+            q1 = Contact(wa_id="5531900000011", wa_number_id=L, utm={}, stage="conversando")
+            q2 = Contact(wa_id="5531900000012", wa_number_id=L, utm={}, stage="conversando")
+            s.add_all([q1, q2])
+            await s.commit()
+            Q1, Q2 = q1.id, q2.id
+        r = await http.patch(f"/api/crm/contacts/{Q1}", headers=H, json={"stage": "agendado", "quote_value": 900})
+        check("desligado: orçamento não dispara", await events(Q1) == [] and r.json()["auto_events"] == [])
+        r = await http.put(f"/api/crm/numbers/{L}/close-events", headers=H,
+                           json={"purchase": True, "mql": True, "mql_event": "QualifiedLead", "mql_on_quote": True})
+        check("liga o MQL no orçamento", r.json()["mql_on_quote"] is True, r.text)
+        r = await http.patch(f"/api/crm/contacts/{Q2}", headers=H, json={"stage": "agendado", "quote_value": 1200})
+        check("ligado: orçamento dispara o MQL", await events(Q2) == [("QualifiedLead", None, "etapa", False)]
+              and [e["event_name"] for e in r.json()["auto_events"]] == ["QualifiedLead"], await events(Q2))
+        await http.patch(f"/api/crm/contacts/{Q2}", headers=H, json={"stage": "conversando"})
+        await http.patch(f"/api/crm/contacts/{Q2}", headers=H, json={"stage": "agendado"})
+        check("voltar ao orçamento não repete", len(await events(Q2)) == 1)
+        r = await http.patch(f"/api/crm/contacts/{Q2}", headers=H, json={"stage": "fechado", "deal_value": 1500})
+        check("fechar depois: só o Purchase (MQL já saiu)",
+              [e[0] for e in await events(Q2)] == ["QualifiedLead", "Purchase"], await events(Q2))
+        await http.put(f"/api/crm/numbers/{L}/close-events", headers=H,
+                       json={"purchase": True, "mql": True, "mql_event": "QualifiedLead", "mql_on_quote": False})
 
         print("data da venda")
         async with SessionLocal() as s:

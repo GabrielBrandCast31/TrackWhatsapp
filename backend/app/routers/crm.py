@@ -26,7 +26,7 @@ from app import journey as journey_service
 from app import crm as crm_service
 from app import crm_search, reports
 from app.attendance import TZ as attendance_tz
-from app.firing import close_events_config, fire_on_close
+from app.firing import close_events_config, fire_on_close, fire_on_quote
 from app.services import rules as rules_engine
 from app import media as media_service
 from app import numbers as numbers_service
@@ -248,6 +248,7 @@ class CloseEventsIn(BaseModel):
     purchase: bool = True
     mql: bool = True
     mql_event: str = "QualifiedLead"
+    mql_on_quote: bool = False
 
 
 @router.get("/numbers/{number_id}/close-events")
@@ -266,7 +267,10 @@ async def save_close_events(number_id: int, payload: CloseEventsIn, session: Asy
         raise HTTPException(status_code=400, detail=f"Evento de MQL: {error or 'nome reservado.'}")
     number.overrides = {
         **(number.overrides or {}),
-        "close_events": {"purchase": payload.purchase, "mql": payload.mql, "mql_event": name},
+        "close_events": {
+            "purchase": payload.purchase, "mql": payload.mql, "mql_event": name,
+            "mql_on_quote": payload.mql_on_quote,
+        },
     }
     await session.commit()
     return close_events_config(number.overrides)
@@ -802,12 +806,13 @@ async def patch_contact(
     contact = await session.get(Contact, contact_id)
     access.ensure_contact(contact)
 
-    closed_now = False
+    closed_now = quoted_now = False
     if payload.stage is not None:
         if payload.stage not in CONTACT_STAGES:
             raise HTTPException(status_code=400, detail=f"Etapa inválida: {payload.stage}")
         if payload.stage != contact.stage:
             closed_now = payload.stage == "fechado"
+            quoted_now = payload.stage == "agendado"
             funnel_service.set_manual(contact, payload.stage, payload.deal_value)
     if payload.deal_value is not None and (payload.stage or contact.stage) == "fechado":
         contact.deal_value = payload.deal_value
@@ -829,14 +834,16 @@ async def patch_contact(
 
     await session.commit()
 
-    # moveu a mao para o fechamento: Purchase com o valor da venda + evento de MQL
+    # moveu a mao para o fechamento (Purchase + MQL) ou para o orcamento (MQL, se ligado)
     auto_events: list[dict] = []
-    if closed_now and contact.wa_number_id is not None:
+    if (closed_now or quoted_now) and contact.wa_number_id is not None:
         number = await session.get(WaNumber, contact.wa_number_id)
         try:
-            fired = await fire_on_close(
-                session, await _cfg(session, number), contact, number.overrides, contact.deal_value
-            )
+            cfg = await _cfg(session, number)
+            if closed_now:
+                fired = await fire_on_close(session, cfg, contact, number.overrides, contact.deal_value)
+            else:
+                fired = await fire_on_quote(session, cfg, contact, number.overrides)
             for conv in fired:
                 await session.refresh(conv, ["dispatches"])
                 auto_events.append({
@@ -845,7 +852,7 @@ async def patch_contact(
                     "ok": bool(conv.dispatches) and all(d.status == "ok" for d in conv.dispatches),
                 })
         except Exception:  # noqa: BLE001 — o movimento no funil vale mesmo se o envio falhar
-            log.exception("contato %s: disparo automatico do fechamento falhou", contact.id)
+            log.exception("contato %s: disparo automatico do funil falhou", contact.id)
             auto_events.append({"event_name": "erro", "value": None, "ok": False})
 
     await session.refresh(contact)

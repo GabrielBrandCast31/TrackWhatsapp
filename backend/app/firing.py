@@ -93,6 +93,8 @@ def close_events_config(overrides: dict | None) -> dict:
         "purchase": bool(raw.get("purchase", True)),
         "mql": bool(raw.get("mql", True)),
         "mql_event": name,
+        # tambem dispara o MQL ao mover para a etapa de orcamento/proposta ("agendado")
+        "mql_on_quote": bool(raw.get("mql_on_quote", False)),
     }
 
 
@@ -131,3 +133,20 @@ async def fire_on_close(
             )
         )
     return fired
+
+
+async def fire_on_quote(session: AsyncSession, cfg: dict, contact: Contact, overrides: dict | None) -> list[Conversion]:
+    """Lead movido A MAO para a etapa de orcamento/proposta: o evento de MQL, se ligado.
+
+    Mesmo nome e mesma regra do fechamento — uma vez por lead: quem ja tem o MQL
+    (do orcamento, do formulario ou de outro caminho) nao recebe outro.
+    """
+    conf = close_events_config(overrides)
+    if not conf["mql_on_quote"] or await _has_event(session, contact.id, conf["mql_event"]):
+        return []
+    return [
+        await fire_event(
+            session, cfg, contact, event_name=conf["mql_event"], source=CLOSE_SOURCE,
+            note="Automático: lead movido para a etapa de orçamento/proposta no funil.",
+        )
+    ]
