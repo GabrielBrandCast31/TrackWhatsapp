@@ -133,6 +133,19 @@ async def main():
         r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}", headers=H)
         check("texto do lead escapado (sem HTML injetado)", "<script>alert" not in r.text
               and "<img src=x" not in r.text and "&lt;script&gt;" in r.text, "")
+        async with SessionLocal() as s:
+            line = await s.get(WaNumber, A)
+            line.overrides = {**line.overrides, "crm_funnel": {"preset": "personalizado", "labels": {
+                "fechado": '<img src=x onerror=alert(3)>', "agendado": '"><svg onload=alert(4)>'}, "hidden": []}}
+            await s.commit()
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}", headers=H)
+        raw = r.text
+        check("nome de etapa malicioso não vira HTML (destaques, tooltips, tabelas)",
+              "<img src=x" not in raw and "<svg onload" not in raw and "&lt;img src=x" in raw, "")
+        import html as _html, re as _re
+        tips = [_html.unescape(t) for t in _re.findall(r'data-tip="([^"]*)"', raw)]
+        check("tooltip (vai pro innerHTML) também escapado", tips and all("<img src=x" not in t and "<svg" not in t
+              for t in tips), [t for t in tips if "<img" in t][:1])
         r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}&start=2020-01-06", headers=H)
         check("semana sem leads: página válida", r.status_code == 200 and "Nenhum lead de anúncio" in r.text)
         r = await http.get("/api/crm/reports/commercial.html", headers=H)

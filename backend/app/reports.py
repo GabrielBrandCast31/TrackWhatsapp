@@ -574,7 +574,7 @@ def build_html(data: dict, preset: str | None = None) -> str:
     top = max((max(a, w) for _, a, w, _ in days), default=0) or 1
     col_parts = []
     for d, a, w, v in days:
-        tip = f"<b>{weekdays[d.weekday()]} {d.strftime('%d/%m')}</b><br>{a} lead(s)<br>{w} {won_label.lower()}"
+        tip = f"<b>{weekdays[d.weekday()]} {d.strftime('%d/%m')}</b><br>{a} lead(s)<br>{w} {esc(won_label.lower())}"
         if v:
             tip += f"<br>{_brl(v)}"
         col_parts.append(
@@ -607,8 +607,8 @@ def build_html(data: dict, preset: str | None = None) -> str:
         rows = ranks[lv]
         best = next((r for r in rows if r["won"]), None) or next((r for r in rows if r["focus"]), None)
         if best and not best["name"].startswith("(sem"):
-            what = (f"{best['won']} {won_label.lower()}" if best["won"]
-                    else f"{best['focus']} em {mid_label.lower()}" if mid_label else f"{best['leads']} leads")
+            what = (f"{best['won']} {esc(won_label.lower())}" if best["won"]
+                    else f"{best['focus']} em {esc(mid_label.lower())}" if mid_label else f"{best['leads']} leads")
             singular = {"campaign": "Campanha", "adset": "Conjunto", "ad": "Anúncio"}[lv]
             insights.append(f"<b>{singular} que mais converteu:</b> {esc(best['name'])} — {what} "
                             f"de {best['leads']} lead(s) ({_pct(best['won'] or best['focus'], best['leads'])}).")
