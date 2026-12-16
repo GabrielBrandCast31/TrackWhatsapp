@@ -401,7 +401,7 @@ document.querySelectorAll('.sort button').forEach(function(b){b.addEventListener
   var key=b.dataset.key;
   document.querySelectorAll('.panel tbody').forEach(function(tb){
     var rows=[].slice.call(tb.rows);
-    rows.sort(function(a,c){return (+c.dataset[key]-+a.dataset[key])||(+c.dataset.won-+a.dataset.won)||(+c.dataset.leads-+a.dataset.leads)});
+    rows.sort(function(a,c){return (+a.dataset.unknown-+c.dataset.unknown)||(+c.dataset[key]-+a.dataset[key])||(+c.dataset.won-+a.dataset.won)||(+c.dataset.leads-+a.dataset.leads)});
     rows.forEach(function(r,i){tb.appendChild(r);r.classList.toggle('best',i===0);r.querySelector('.rank').textContent=i+1});
   });
 })});
@@ -456,7 +456,8 @@ def _rank_level(leads: list, level: str, focus_stage: str | None) -> list[dict]:
     for g in out:
         g["rate"] = g["won"] / g["leads"] if g["leads"] else 0
         g["frate"] = g["focus"] / g["leads"] if g["leads"] else 0
-    out.sort(key=lambda g: (-g["won"], -g["focus"], -g["leads"]))
+    # o que nao foi identificado vai pro fim: o ranking e sobre campanhas/anuncios de verdade
+    out.sort(key=lambda g: (g["name"].startswith("(sem"), -g["won"], -g["focus"], -g["leads"]))
     return out
 
 
@@ -474,8 +475,9 @@ def _rank_table(rows: list[dict], focus_label: str | None, won_label: str) -> st
                + f"<br>{r['won']} {esc(won_label.lower())} · taxa {_pct(r['won'], r['leads'])}"
                + (f"<br>{_brl(r['value'])}" if r["value"] else ""))
         body.append(
-            f'<tr class="{"best" if i == 0 else ""}" data-tip="{esc(tip)}" data-leads="{r["leads"]}" data-won="{r["won"]}" '
-            f'data-rate="{r["rate"]:.4f}" data-value="{r["value"]:.2f}" data-focus="{r["focus"]}">'
+            f'<tr class="{"best" if i == 0 and not r["name"].startswith("(sem") else ""}" data-tip="{esc(tip)}" data-leads="{r["leads"]}" data-won="{r["won"]}" '
+            f'data-rate="{r["rate"]:.4f}" data-value="{r["value"]:.2f}" data-focus="{r["focus"]}" '
+            f'data-unknown="{1 if r["name"].startswith("(sem") else 0}">'
             f'<td><span class="rank">{i + 1}</span><span class="nm">{esc(r["name"])}</span>'
             f'<div class="sub" style="margin-left:30px">{esc(r["sub"])}</div></td>'
             f'<td class="r"><div class="cell-bar">{r["leads"]}<i style="width:{r["leads"] / top_leads * 60:.0f}px"></i></div></td>'
