@@ -42,6 +42,7 @@ def serialize(
     conversions: int = 0,
     campaign: AdCampaign | None = None,
     cfg: dict | None = None,
+    conversion_value: float = 0.0,
 ) -> dict:
     return {
         "id": contact.id,
@@ -63,6 +64,9 @@ def serialize(
             "perdido": contact.lost_at,
         },
         "deal_value": contact.deal_value,
+        # soma do valor das conversoes disparadas (sem as de teste): o kanban mostra
+        # no card e soma na coluna
+        "conversion_value": round(conversion_value or 0.0, 2),
         "note": contact.note,
         "origin": contact.origin,
         "unread_count": contact.unread_count or 0,
@@ -113,6 +117,20 @@ class _CfgCache:
         return self.by_number[number_id]
 
 
+async def _conversion_values(session: AsyncSession, contact_ids: list[int]) -> dict[int, float]:
+    """Valor total das conversoes de cada contato — so as reais (teste fica de fora)."""
+    out: dict[int, float] = {}
+    for i in range(0, len(contact_ids), 1000):
+        chunk = contact_ids[i : i + 1000]
+        rows = await session.execute(
+            select(Conversion.contact_id, func.sum(Conversion.value))
+            .where(Conversion.contact_id.in_(chunk), Conversion.is_test.is_(False), Conversion.value > 0)
+            .group_by(Conversion.contact_id)
+        )
+        out.update({cid: float(total or 0) for cid, total in rows.all()})
+    return out
+
+
 async def _serialize_many(session: AsyncSession, rows, counts: dict | None = None) -> list[dict]:
     """Serializa varias conversas com uma consulta so de campanha.
 
@@ -120,13 +138,15 @@ async def _serialize_many(session: AsyncSession, rows, counts: dict | None = Non
     plano: a lista responde na hora, e a etiqueta aparece na proxima leitura.
     """
     counts = counts or {}
+    rows = list(rows)
     known = await campaigns_service.campaigns_for(session, (c.source_id for c in rows))
+    values = await _conversion_values(session, [c.id for c in rows])
     cache = _CfgCache(session)
     out = []
     pending: dict[int | None, set[str]] = {}
     for c in rows:
         cfg = await cache.get(c.wa_number_id)
-        out.append(serialize(c, counts.get(c.id, 0), known.get(c.source_id or ""), cfg))
+        out.append(serialize(c, counts.get(c.id, 0), known.get(c.source_id or ""), cfg, values.get(c.id, 0.0)))
         if c.source_id and c.source_id not in known:
             pending.setdefault(c.wa_number_id, set()).add(c.source_id)
     for number_id, ad_ids in pending.items():

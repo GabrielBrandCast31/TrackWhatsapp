@@ -1296,6 +1296,15 @@ function ContactPanel({
 /*  visualização 2: kanban                                                     */
 /* -------------------------------------------------------------------------- */
 
+const BRL = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+/** Valor do card: o das conversões disparadas; sem elas, o valor do fechamento. */
+function cardValue(c: CrmContact): { value: number; from: 'conversao' | 'fechamento' | null } {
+  if (c.conversion_value && c.conversion_value > 0) return { value: c.conversion_value, from: 'conversao' }
+  if (c.deal_value && c.deal_value > 0) return { value: c.deal_value, from: 'fechamento' }
+  return { value: 0, from: null }
+}
+
 function Kanban({
   rows,
   onMove,
@@ -1318,6 +1327,7 @@ function Kanban({
     <div className="flex gap-3 overflow-x-auto pb-2">
       {columns.map((stage) => {
         const cards = rows.filter((c) => c.stage === stage)
+        const total = cards.reduce((sum, c) => sum + cardValue(c).value, 0)
         return (
           <div
             key={stage}
@@ -1343,6 +1353,15 @@ function Kanban({
               </span>
               <Badge tone={STAGE_TONE[stage]}>{cards.length}</Badge>
             </div>
+            {total > 0 && (
+              <div
+                className="mb-2 flex items-center justify-between rounded-lg border border-wa-500/30 bg-wa-900/30 px-2.5 py-1.5"
+                title="Soma do valor das conversões disparadas dos cards desta coluna (sem as de teste). Card sem conversão com valor entra pelo valor do fechamento."
+              >
+                <span className="text-[10.5px] uppercase tracking-wide text-ink-400">Total</span>
+                <span className="font-mono text-sm font-semibold text-wa-500">{BRL(total)}</span>
+              </div>
+            )}
 
             <div className="space-y-2">
               {cards.length === 0 && (
@@ -1361,6 +1380,18 @@ function Kanban({
                   <div className="flex items-center gap-2">
                     <Avatar c={c} size={28} />
                     <span className="flex-1 truncate text-xs font-medium text-ink-100">{who(c)}</span>
+                    {cardValue(c).value > 0 && (
+                      <span
+                        className="shrink-0 rounded-md bg-wa-900/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-wa-500"
+                        title={
+                          cardValue(c).from === 'conversao'
+                            ? 'Valor das conversões disparadas'
+                            : 'Valor do fechamento (sem conversão com valor)'
+                        }
+                      >
+                        {BRL(cardValue(c).value)}
+                      </span>
+                    )}
                     {c.unread_count > 0 && (
                       <span className="grid h-4 min-w-4 place-items-center rounded-full bg-wa-500 px-1 text-[10px] font-semibold text-ink-950">
                         {c.unread_count}

@@ -105,6 +105,31 @@ async def main():
         r = await http.get(f"/api/crm/numbers/{A}/funnel")
         check("sem login -> 401", r.status_code == 401)
 
+    print("valor das conversões no kanban")
+    from app.models import Conversion
+    async with SessionLocal() as s:
+        v1 = Contact(wa_id="5531900000101", wa_number_id=A, utm={}, stage="fechado")
+        v2 = Contact(wa_id="5531900000102", wa_number_id=A, utm={}, stage="fechado", deal_value=800.0)
+        v3 = Contact(wa_id="5531900000103", wa_number_id=A, utm={}, stage="agendado")
+        s.add_all([v1, v2, v3])
+        await s.flush()
+        s.add_all([
+            Conversion(contact_id=v1.id, event_name="Purchase", event_id="kv-1", value=1500.0),
+            Conversion(contact_id=v1.id, event_name="Purchase", event_id="kv-2", value=500.0),
+            Conversion(contact_id=v1.id, event_name="Purchase", event_id="kv-3", value=999.0, is_test=True),
+            Conversion(contact_id=v3.id, event_name="Lead", event_id="kv-4", value=None),
+        ])
+        await s.commit()
+        ids = (v1.id, v2.id, v3.id)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as http:
+        r = await http.post("/api/auth/login", json={"username": "admin", "password": "admin-senha-forte"})
+        H = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        rows = {c["id"]: c for c in (await http.get(f"/api/crm/contacts?number_id={A}", headers=H)).json()}
+    check("soma as conversões reais (teste fica de fora)", rows[ids[0]]["conversion_value"] == 2000.0, rows[ids[0]])
+    check("sem conversão com valor: 0 (card usa o fechamento)",
+          rows[ids[1]]["conversion_value"] == 0 and rows[ids[1]]["deal_value"] == 800.0)
+    check("conversão sem valor não soma", rows[ids[2]]["conversion_value"] == 0)
+
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)
 

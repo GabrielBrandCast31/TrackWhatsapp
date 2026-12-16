@@ -622,6 +622,8 @@ export type CrmContact = {
   /** quando o lead alcançou cada etapa do funil */
   milestones?: Partial<Record<Exclude<CrmStage, 'novo'>, string | null>>
   deal_value?: number | null
+  /** soma do valor das conversões disparadas (sem as de teste) */
+  conversion_value?: number
   note: string | null
   origin: 'webhook' | 'sync' | 'simulado' | string
   unread_count: number
