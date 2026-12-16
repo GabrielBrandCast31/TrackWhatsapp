@@ -85,9 +85,9 @@ async def main():
             res = {}
             check("buscar mensagens não quebra mais", False, repr(exc))
     check("só a mensagem nova foi gravada", res.get("saved") == 1, res)
-    check("nada é juntado sem confirmação", await count(Contact, Contact.id == lid_id) == 1)
+    check("sync de mensagens sozinho não apaga contato", await count(Contact, Contact.id == lid_id) == 1)
 
-    print("junção do gêmeo (função pronta, ainda não automática)")
+    print("junção do gêmeo")
     async with SessionLocal() as s:
         c = await s.get(Contact, phone_id)
         n = await dedupe.absorb_lid_twins(s, c)
@@ -131,7 +131,25 @@ async def main():
         await s.commit()
     check("sync da agenda não cria gêmeo só-LID", not created2 and c2.wa_id == "5562900000003")
 
-    print("junção em lote (aguardando confirmação para rodar no startup)")
+    print("o LID chega depois no contato do telefone: junta na hora")
+    async with SessionLocal() as s:
+        s.add(Contact(wa_id="666000444", wa_lid="666000444", wa_number_id=L, utm={}, origin="sync"))
+        s.add(Contact(wa_id="5562900000006", phone_e164="+5562900000006", wa_number_id=L, utm={}, origin="sync"))
+        await s.commit()
+    async with SessionLocal() as s:
+        contact, created = await upsert_contact(s, "5562900000006", None, {}, None, L, lid="666000444")
+        await s.commit()
+    check("webhook junta o gêmeo", not created and await count(Contact, Contact.wa_id == "666000444") == 0)
+    async with SessionLocal() as s:
+        s.add(Contact(wa_id="555000777", wa_lid="555000777", wa_number_id=L, utm={}, origin="sync"))
+        s.add(Contact(wa_id="5562900000007", phone_e164="+5562900000007", wa_number_id=L, utm={}, origin="sync"))
+        await s.commit()
+    async with SessionLocal() as s:
+        await crm._upsert(s, L, "5562900000007", "555000777")
+        await s.commit()
+    check("sync da agenda junta o gêmeo", await count(Contact, Contact.wa_id == "555000777") == 0)
+
+    print("junção em lote (startup)")
     async with SessionLocal() as s:
         s.add(Contact(wa_id="777000333", wa_lid="777000333", wa_number_id=L, utm={}, origin="sync"))
         s.add(Contact(wa_id="5562900000005", wa_lid="777000333", phone_e164="+5562900000005", wa_number_id=L,

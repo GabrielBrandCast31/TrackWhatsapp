@@ -150,6 +150,11 @@ async def upsert_contact(
 
     if lid and not contact.wa_lid:
         contact.wa_lid = lid
+        if not created:
+            # o LID chegou agora: a conversa que ja existia so por ele e a mesma pessoa
+            from app import dedupe
+
+            await dedupe.absorb_lid_twins(session, contact)
 
     if name and not contact.name:
         contact.name = name

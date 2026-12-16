@@ -137,6 +137,8 @@ async def on_startup() -> None:
         from app import dedupe
 
         await dedupe.merge_duplicates(session)
+        # mesma conversa por telefone e por LID que viraram dois contatos
+        await dedupe.merge_lid_duplicates(session)
     # fila de abordagem que sobrou de um restart volta a andar sozinha
     async with SessionLocal() as session:
         pending = (

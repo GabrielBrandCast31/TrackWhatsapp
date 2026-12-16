@@ -108,8 +108,8 @@ async def absorb_lid_twins(session: AsyncSession, contact: Contact) -> int:
 async def merge_lid_duplicates(session: AsyncSession) -> int:
     """Junta os pares (telefone, so-LID) com o mesmo LID na mesma linha.
 
-    Ainda NAO roda sozinho: em producao sao centenas de pares, e juntar apaga
-    contatos — fica aguardando a confirmacao para ligar no startup.
+    Roda no startup (idempotente). A base de producao foi juntada em 16/12/2026,
+    com backup antes, apos confirmacao do dono.
     """
     rows = (await session.execute(select(Contact).where(Contact.wa_lid.is_not(None)).order_by(Contact.id))).scalars().all()
     groups: dict[tuple, list[Contact]] = {}

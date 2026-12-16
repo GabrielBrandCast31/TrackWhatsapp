@@ -30,6 +30,7 @@ from app.evolution_ingest import (
     text_of,
     timestamp_of,
 )
+from app import dedupe
 from app.ingest import find_by_phone
 from app.models import Contact, Message, WaNumber
 from app.services import evolution
@@ -183,6 +184,8 @@ async def _upsert(
             contact.wa_number_id = wa_number_id
         if lid and not contact.wa_lid:
             contact.wa_lid = lid
+            # o LID chegou agora: a conversa que ja existia so por ele e a mesma pessoa
+            await dedupe.absorb_lid_twins(session, contact)
         return contact, False
 
     contact = Contact(
