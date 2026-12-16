@@ -128,6 +128,11 @@ async def upsert_contact(
             contact.wa_id = wa_id
             contact.phone_e164 = to_e164(wa_id)
 
+    if contact is None and lid and wa_id == lid:
+        # conversa so por LID, mas o contato do telefone ja conhece esse LID: e ele
+        by_lid = _scoped(select(Contact).where(Contact.wa_lid == lid))
+        contact = (await session.execute(by_lid.order_by(*order))).scalars().first()
+
     created = contact is None
 
     if contact is None:

@@ -173,6 +173,11 @@ async def _upsert(
             contact.wa_id = wa_id
             contact.phone_e164 = to_e164(wa_id)
 
+    if contact is None and lid and lid == wa_id:
+        # conversa so por LID, mas o contato do telefone ja conhece esse LID: e ele
+        by_lid = scoped(select(Contact).where(Contact.wa_lid == lid))
+        contact = (await session.execute(by_lid)).scalars().first()
+
     if contact is not None:
         if contact.wa_number_id is None:
             contact.wa_number_id = wa_number_id
@@ -425,6 +430,14 @@ async def sync_messages(
         .scalars()
         .all()
     )
+    # o wamid e unico no banco inteiro: mensagem ja gravada em OUTRO contato (uma
+    # duplicata que ainda nao foi juntada) nao pode derrubar o sync com 500
+    fetched = [str(r["key"]["id"]) for r in rows if isinstance(r.get("key"), dict) and r["key"].get("id")]
+    for i in range(0, len(fetched), 500):
+        chunk = fetched[i : i + 500]
+        known.update(
+            (await session.execute(select(Message.wamid).where(Message.wamid.in_(chunk)))).scalars().all()
+        )
 
     saved = 0
     newest = as_utc(contact.last_message_at)

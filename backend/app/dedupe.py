@@ -73,6 +73,63 @@ async def absorb(session: AsyncSession, keep: Contact, dup: Contact) -> None:
     log.info("contato %s (%s) juntado ao %s (%s)", dup.id, dup.wa_id, keep.id, keep.wa_id)
 
 
+def _lid_only(contact: Contact) -> bool:
+    """Conversa conhecida so pelo LID: o `wa_id` dela e o proprio LID, sem telefone."""
+    return bool(contact.wa_lid) and contact.wa_id == contact.wa_lid
+
+
+async def absorb_lid_twins(session: AsyncSession, contact: Contact) -> int:
+    """Junta neste contato (com telefone) o gemeo da mesma linha conhecido so pelo LID.
+
+    A mesma conversa pode chegar pelo telefone (sem LID) e pelo LID (sem telefone)
+    — no sync de contatos, por exemplo — e virar dois contatos. Quando o LID
+    aparece no contato do telefone, o gemeo so-LID vira parte dele: mensagens,
+    atribuicao e etapa. Sem commit; devolve quantos foram juntados.
+    """
+    lid = contact.wa_lid
+    if not lid or contact.wa_id == lid:
+        return 0
+    if contact.id is None:
+        await session.flush()
+    twins = (
+        await session.execute(
+            select(Contact).where(
+                Contact.id != contact.id,
+                Contact.wa_id == lid,
+                Contact.wa_number_id.is_(None) | (Contact.wa_number_id == contact.wa_number_id),
+            )
+        )
+    ).scalars().all()
+    for twin in twins:
+        await absorb(session, contact, twin)
+    return len(twins)
+
+
+async def merge_lid_duplicates(session: AsyncSession) -> int:
+    """Junta os pares (telefone, so-LID) com o mesmo LID na mesma linha.
+
+    Ainda NAO roda sozinho: em producao sao centenas de pares, e juntar apaga
+    contatos — fica aguardando a confirmacao para ligar no startup.
+    """
+    rows = (await session.execute(select(Contact).where(Contact.wa_lid.is_not(None)).order_by(Contact.id))).scalars().all()
+    groups: dict[tuple, list[Contact]] = {}
+    for contact in rows:
+        groups.setdefault((contact.wa_number_id, contact.wa_lid), []).append(contact)
+    merged = 0
+    for group in groups.values():
+        phones_ = [c for c in group if not _lid_only(c)]
+        lids = [c for c in group if _lid_only(c)]
+        if not phones_ or not lids:
+            continue
+        keep = phones_[0]
+        for dup in lids:
+            await absorb(session, keep, dup)
+            merged += 1
+    if merged:
+        await session.commit()
+    return merged
+
+
 async def merge_duplicates(session: AsyncSession) -> int:
     """Junta os pares que so diferem pelo nono digito. Devolve quantos sairam."""
     rows = (
