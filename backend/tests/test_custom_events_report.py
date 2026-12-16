@@ -131,6 +131,21 @@ async def main():
         check("resumo: valor fechado", resumo.get("Valor fechado") == 3000, resumo)
         dias = list(wb["Por dia"].iter_rows(min_row=2, values_only=True))
         check("por dia: 7 dias", len(dias) == 7, len(dias))
+        async with SessionLocal() as s:
+            evil = await s.get(Contact, ids["form"])
+            evil.note = '=HYPERLINK("http://x.example","clique")'
+            evil.utm = {**evil.utm, "utm_content": "+cmd|' /C calc'!A0"}
+            await s.commit()
+        r = await http.get(f"/api/crm/reports/commercial.xlsx?number_id={A}", headers=H)
+        wbx = load_workbook(io.BytesIO(r.content))
+        head = [c.value for c in wbx["Leads"][1]]
+        cells = {}
+        for row in wbx["Leads"].iter_rows(min_row=2):
+            if row[2].value == "Bia":
+                cells = dict(zip(head, row))
+        check("texto com = não vira fórmula", cells["Nota"].data_type == "s"
+              and cells["Nota"].value.startswith("=HYPERLINK"), (cells["Nota"].data_type, cells["Nota"].value))
+        check("utm com + continua texto", cells["utm_content"].data_type == "s")
         r = await http.get(f"/api/crm/reports/commercial.xlsx?number_id={A}&start=2020-01-06", headers=H)
         wb2 = load_workbook(io.BytesIO(r.content))
         check("semana escolhida sem leads: planilha vazia mas válida",

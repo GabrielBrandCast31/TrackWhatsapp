@@ -103,6 +103,16 @@ def _response_minutes(contact: Contact) -> float | None:
     return round((first - arrived).total_seconds() / 60, 1)
 
 
+def _no_formulas(wb) -> None:
+    """O relatorio nao tem formula nenhuma: texto que comeca com "=" (nome do lead,
+    mensagem, resposta de formulario, UTM) vira texto puro, nunca formula do Excel."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+
+
 def _style_header(ws, row: int, ncols: int) -> None:
     for col in range(1, ncols + 1):
         cell = ws.cell(row=row, column=col)
@@ -385,6 +395,7 @@ def build_xlsx(data: dict) -> bytes:
         day += timedelta(days=1)
     _autosize(wd, {1: 18})
 
+    _no_formulas(wb)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
