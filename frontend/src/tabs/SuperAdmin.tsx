@@ -167,7 +167,7 @@ export default function SuperAdmin() {
 
               <Field
                 label="Linha que envia"
-                hint="Precisa ser uma linha da Evolution diferente do número que recebe. Se ela cair, sai pela primeira conectada."
+                hint="A sua linha da Evolution, diferente do número que recebe. Os avisos saem só por ela: se ela cair, o aviso não é enviado — nunca sai pela linha de um cliente."
               >
                 <Select
                   value={form.sender_number_id ?? ''}
@@ -175,7 +175,7 @@ export default function SuperAdmin() {
                     setForm({ ...form, sender_number_id: e.target.value ? Number(e.target.value) : null })
                   }
                 >
-                  <option value="">Automático — primeira linha conectada</option>
+                  <option value="">Escolha a linha que envia…</option>
                   {senders.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.label}

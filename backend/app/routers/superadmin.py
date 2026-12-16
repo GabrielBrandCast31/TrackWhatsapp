@@ -35,7 +35,7 @@ async def get_settings(session: AsyncSession = Depends(get_session)):
 
 @router.put("/settings")
 async def put_settings(payload: SettingsIn, session: AsyncSession = Depends(get_session)):
-    # exclude_unset: `sender_number_id: null` enviado de proposito volta pro automatico
+    # exclude_unset: `sender_number_id: null` enviado de proposito limpa a escolha (avisos param)
     try:
         return await superadmin.save_settings(session, payload.model_dump(exclude_unset=True))
     except superadmin.ReportError as exc:

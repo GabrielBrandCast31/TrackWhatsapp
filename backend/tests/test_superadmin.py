@@ -99,10 +99,31 @@ with TestClient(app) as c:
     r = c.put("/api/superadmin/settings", headers=H, json={"sender_number_id": b_id})
     check("aceita linha de envio", r.status_code == 200 and r.json()["sender_number_id"] == b_id and r.json()["daily_enabled"] is True, r.text)
 
+    n = len(sent)
     r = c.post("/api/superadmin/report/send", headers=H)
-    check("envia agora", r.status_code == 200, r.text)
-    check("linha preferida caída: sai pela conectada", sent and sent[-1][0] == "a" and sent[-1][1] == "5511999998888", sent[-1][:2] if sent else None)
+    check("linha escolhida caída: NÃO sai por outra linha", r.status_code == 400 and len(sent) == n
+          and "fora do ar" in r.json()["detail"], r.text)
+    check("motivo fica na tela", "fora do ar" in (c.get("/api/superadmin/settings", headers=H).json()["last_error"] or ""))
+    c.put("/api/superadmin/settings", headers=H, json={"sender_number_id": None})
+    r = c.post("/api/superadmin/report/send", headers=H)
+    check("sem linha escolhida: não envia", r.status_code == 400 and len(sent) == n, r.text)
+    c.put("/api/superadmin/settings", headers=H, json={"sender_number_id": a_id})
+    r = c.post("/api/superadmin/report/send", headers=H)
+    check("envia agora pela linha escolhida", r.status_code == 200 and sent and sent[-1][0] == "a"
+          and sent[-1][1] == "5511999998888", r.text)
     check("guarda quando enviou", r.json()["settings"]["last_sent_at"] and not r.json()["settings"]["last_error"])
+
+    print("alerta de queda com a linha de envio fora do ar")
+    async def down_alert():
+        async with SessionLocal() as s:
+            await superadmin._store(s, {"sender_number_id": b_id, "alert_on_disconnect": True})
+        tr = superadmin.StateTracker(down_rounds=1)
+        tr.update({a_id: ("Clinica A", True), b_id: ("Loja B", True)})
+        await superadmin.tick(tr)  # Loja B (a linha de envio) está "close" no banco: caiu
+    n = len(sent)
+    asyncio.run(down_alert())
+    check("queda da própria linha não sai pela linha de cliente", len(sent) == n, sent[n:])
+    c.put("/api/superadmin/settings", headers=H, json={"sender_number_id": a_id})
 
     cfg = c.get("/api/superadmin/settings", headers=H).json()
     check("diário: antes da hora não sai", not superadmin.daily_due(cfg, datetime(2026, 1, 5, 7, 59)))

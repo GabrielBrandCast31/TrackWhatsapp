@@ -41,7 +41,9 @@ ALERT_STATUS_KEY = "superadmin_conversion_alert"
 
 DEFAULTS: dict = {
     "report_phone": "",          # so digitos, com DDI: 5511999998888
-    "sender_number_id": None,    # linha da Evolution que envia; None = primeira conectada
+    # linha da Evolution que envia. SO ela: nunca cai pra outra linha, porque as
+    # outras sao de clientes e o aviso apareceria no WhatsApp deles
+    "sender_number_id": None,
     "daily_enabled": False,
     "daily_time": "08:00",       # no fuso APP_TIMEZONE
     "alert_on_disconnect": True,
@@ -287,16 +289,23 @@ def _can_send(number: WaNumber) -> bool:
 
 
 async def pick_sender(session: AsyncSession, cfg: dict) -> WaNumber:
-    """A linha configurada; sem ela (ou com ela fora do ar), a primeira conectada."""
-    preferred = None
-    if cfg.get("sender_number_id") is not None:
-        preferred = await session.get(WaNumber, cfg["sender_number_id"])
-        if preferred is not None and _can_send(preferred):
-            return preferred
-    for number in await numbers_service.list_numbers(session, only_active=True, channel="evolution"):
-        if _can_send(number):
-            return number
-    raise ReportError("Nenhuma linha da Evolution conectada para enviar o relatório.")
+    """A linha de envio escolhida pelo super admin — e somente ela.
+
+    Sem reserva de proposito: as outras linhas sao de clientes. Se a escolhida
+    estiver fora do ar, o aviso NAO sai (e o motivo fica na tela), em vez de sair
+    pelo WhatsApp de um cliente.
+    """
+    if cfg.get("sender_number_id") is None:
+        raise ReportError("Escolha a linha que envia os avisos (a sua linha, não a de um cliente).")
+    sender = await session.get(WaNumber, cfg["sender_number_id"])
+    if sender is None:
+        raise ReportError("A linha que envia os avisos foi apagada — escolha outra.")
+    if not _can_send(sender):
+        raise ReportError(
+            f"A linha que envia ({sender.label}) está fora do ar — o aviso não foi enviado "
+            "(nunca sai pela linha de um cliente)."
+        )
+    return sender
 
 
 async def send_text(session: AsyncSession, text: str, cfg: dict | None = None) -> dict:
@@ -499,6 +508,7 @@ async def tick(tracker: StateTracker) -> None:
                 await send_text(session, build_alert(went_down, came_back), cfg)
             except ReportError as exc:
                 log.warning("alerta do super admin nao saiu: %s", exc)
+                await _store(session, {"last_error": str(exc)})
 
         now_local = datetime.now(TZ)
         if daily_due(cfg, now_local):
