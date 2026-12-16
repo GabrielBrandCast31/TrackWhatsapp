@@ -90,7 +90,9 @@ def _platform_label(contact: Contact, source: dict) -> str:
         return "Facebook · link/formulário"
     if src in ("google", "googleads", "google_ads", "adwords", "youtube"):
         return "Google · link/formulário"
-    return source.get("channel_label") or "Anúncio"
+    if src:
+        return f"Link pago · {src}"
+    return "Anúncio (link pago)"
 
 
 def _response_minutes(contact: Contact) -> float | None:
