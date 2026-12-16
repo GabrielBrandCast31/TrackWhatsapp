@@ -115,7 +115,10 @@ async def main():
         check("valor fechado e orçamentos", "R$ 3.000,00" in page and "R$ 5.300,50" in page)
         check("tempo médio de resposta", "12 min" in page)
         check("botão de salvar em PDF", "window.print()" in page)
-        check("sem script de terceiros", "<script" not in page)
+        check("sem script de terceiros (só o próprio, embutido)", "<script src" not in page and "http" not in page.split("<script>")[1])
+        check("o que mais converte: campanhas, conjuntos e anúncios",
+              all(x in page for x in ('id="p-campaign"', 'id="p-adset"', 'id="p-ad"', "O que mais converte")))
+        check("detalhe ao passar o mouse", "data-tip=" in page)
         r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}&funnel=clinica", headers=H)
         check("outro modelo: clínica", "Clínica / saúde" in r.text and "Compareceu" in r.text
               and "Serviço fechado" not in r.text, "")
