@@ -52,6 +52,7 @@ _COLUMNS: dict[str, dict[str, str]] = {
         "closed_at": "TIMESTAMP",
         "lost_at": "TIMESTAMP",
         "deal_value": "FLOAT",
+        "quote_value": "FLOAT",
         "stage_source": "VARCHAR(8)",
         "first_response_at": "TIMESTAMP",
         "customer_replied_at": "TIMESTAMP",

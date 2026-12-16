@@ -14,6 +14,7 @@ import {
 import { useNumber } from '../numberContext'
 import { FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
+import { CommercialReportButton } from '../CommercialReport'
 import { SourceTag } from '../LeadSource'
 import { Badge, Banner, Button, Card, Empty, Field, Input, Select, Toggle } from '../ui'
 import {
@@ -502,10 +503,10 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
     if (v === 'kanban') setSelectedId(null)
   }
 
-  const move = async (id: number, stage: CrmStage) => {
-    setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage } : c)))
+  const move = async (id: number, stage: CrmStage, extra: Record<string, number> = {}) => {
+    setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {
-      await crmApi.patch(id, { stage })
+      await crmApi.patch(id, { stage, ...extra })
       await refresh()
     } catch (e) {
       setMsg((e as Error).message)
@@ -567,6 +568,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
               ))}
             </div>
             <LiveDot on={live} at={liveAt} />
+            <CommercialReportButton numberId={lineId} label={current?.label} />
           </>
         }
       >

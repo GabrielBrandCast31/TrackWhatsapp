@@ -48,6 +48,20 @@ function build(
 
 const Ctx = createContext<FunnelCtx>(build(undefined, DEFAULT_FUNNEL, [], async () => {}))
 
+/** Etapa em que se registra o valor do orçamento/proposta: a "agendado" quando o
+ *  funil da linha a chama de “Orçamento…” ou “Proposta…”. */
+export function isQuoteStage(stage: CrmStage, label: string): boolean {
+  return stage === 'agendado' && /or[çc]amento|proposta/i.test(label)
+}
+
+/** Lê um valor em reais digitado à mão ("1.234,56", "R$ 900"). null = cancelou; undefined = em branco/inválido. */
+export function askMoney(question: string): number | null | undefined {
+  const raw = window.prompt(question, '')
+  if (raw === null) return null
+  const n = Number(raw.replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3})/g, '').replace(',', '.'))
+  return raw.trim() && Number.isFinite(n) ? n : undefined
+}
+
 export const FunnelProvider = Ctx.Provider
 export const useFunnel = () => useContext(Ctx)
 

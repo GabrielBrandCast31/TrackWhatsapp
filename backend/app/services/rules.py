@@ -54,6 +54,43 @@ def event_name_error(name: str | None) -> str | None:
     return None
 
 
+CUSTOM_EVENTS_MAX = 20
+
+
+def line_custom_events(overrides: dict | None) -> list[dict]:
+    """Eventos personalizados cadastrados na linha (aba Rastreamento)."""
+    raw = (overrides or {}).get("custom_events") or []
+    return [e for e in raw if isinstance(e, dict) and e.get("name")]
+
+
+def clean_custom_events(items: list) -> list[dict]:
+    """Valida a lista da tela. Levanta ValueError com a mensagem pro usuario."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in items or []:
+        name = str((item or {}).get("name") or "").strip()
+        error = event_name_error(name)
+        if error:
+            raise ValueError(f"{name or 'Evento sem nome'}: {error}")
+        if name.startswith("__"):
+            raise ValueError(f"{name}: nome reservado.")
+        if name in seen:
+            raise ValueError(f"{name}: evento repetido.")
+        seen.add(name)
+        label = str(item.get("label") or "").strip()[:80]
+        value = item.get("value")
+        try:
+            value = round(float(value), 2) if value not in (None, "") else None
+        except (TypeError, ValueError):
+            raise ValueError(f"{name}: valor padrão inválido.") from None
+        if value is not None and value < 0:
+            raise ValueError(f"{name}: valor padrão não pode ser negativo.")
+        out.append({"name": name, "label": label, "value": value})
+    if len(out) > CUSTOM_EVENTS_MAX:
+        raise ValueError(f"No máximo {CUSTOM_EVENTS_MAX} eventos personalizados por linha.")
+    return out
+
+
 def is_custom_event(name: str | None) -> bool:
     return bool(name) and not any(e["name"] == name for e in EVENT_CATALOG)
 

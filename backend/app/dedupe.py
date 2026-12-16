@@ -29,7 +29,7 @@ _FILL = (
     "utm", "first_utm", "last_utm",
     "transaction_id", "visitor_id", "session_id", "fbp", "fbc", "ttclid", "landing_page", "page_url",
     "match_method", "match_score", "whatsapp_arrived_at",
-    "first_message", "phone_number_id", "profile_pic_url", "deal_value",
+    "first_message", "phone_number_id", "profile_pic_url", "deal_value", "quote_value",
     "first_response_at", "customer_replied_at", "synced_at",
 )
 # marcos do funil: vale o mais antigo

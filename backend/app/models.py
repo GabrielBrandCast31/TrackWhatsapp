@@ -172,6 +172,9 @@ class Contact(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lost_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deal_value: Mapped[float | None] = mapped_column(Float, nullable=True)   # valor do fechamento
+    # valor do orcamento/proposta enviado (etapa "agendado" quando o funil a chama
+    # de "Orcamento enviado" / "Proposta enviada")
+    quote_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     # quem mexeu por ultimo na etapa: manual | auto | rule | ai
     stage_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # sinais crus do atendimento: primeira resposta do atendente e o cliente

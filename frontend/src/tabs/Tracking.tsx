@@ -7,6 +7,7 @@ import {
   type CampaignOverview,
   type EvoInstance,
   type KeywordRule,
+  type LineCustomEvent,
   type MetaAppCheck,
   type MetaTestLead,
   type MetaTestResult,
@@ -14,6 +15,7 @@ import {
   type SimulationResult,
 } from '../api'
 import EventPicker, { customEventError } from '../EventPicker'
+import { forgetLineCustomEvents } from '../lineEvents'
 import { useNumber } from '../numberContext'
 import MetaConnect from './MetaConnect'
 import TmpVersionTest from './TmpVersionTest' // DESCARTAVEL
@@ -890,6 +892,108 @@ function ObjectiveEvents({
   )
 }
 
+/** Eventos personalizados da linha: aparecem no topo do “Escolher evento” do CRM. */
+function LineCustomEvents({ numberId }: { numberId: number }) {
+  const [saved, setSaved] = useState<LineCustomEvent[] | null>(null)
+  const [rows, setRows] = useState<{ name: string; label: string; value: string }[]>([])
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+
+  const toRows = (evs: LineCustomEvent[]) =>
+    evs.map((e) => ({ name: e.name, label: e.label, value: e.value != null ? String(e.value) : '' }))
+
+  useEffect(() => {
+    setSaved(null)
+    setMsg(null)
+    crmApi
+      .customEvents(numberId)
+      .then((r) => {
+        setSaved(r.events)
+        setRows(toRows(r.events))
+      })
+      .catch((e: Error) => setMsg({ tone: 'bad', text: e.message }))
+  }, [numberId])
+
+  if (saved === null) return null
+  const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(saved))
+  const errors = rows.map((r) => customEventError(r.name))
+  const invalid = errors.some(Boolean) || new Set(rows.map((r) => r.name)).size !== rows.length
+  const set = (i: number, patch: Partial<(typeof rows)[number]>) =>
+    setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+
+  return (
+    <Card
+      title="Eventos personalizados da linha"
+      subtitle="Os eventos que este cliente usa no dia a dia. Aparecem primeiro (★) no “Escolher evento” do CRM."
+    >
+      <div className="space-y-3">
+        {rows.length === 0 && (
+          <p className="text-xs text-ink-500">
+            Nenhum ainda. Ex.: <code className="font-mono">OrcamentoEnviado</code>,{' '}
+            <code className="font-mono">AgendamentoConfirmado</code>, <code className="font-mono">PacienteCompareceu</code>.
+          </p>
+        )}
+        {rows.map((r, i) => (
+          <div key={i} className="grid gap-2 sm:grid-cols-[1.2fr_1.2fr_0.7fr_auto] sm:items-start">
+            <div>
+              <Input
+                value={r.name}
+                placeholder="NomeDoEvento"
+                maxLength={50}
+                onChange={(e) => set(i, { name: e.target.value.replace(/\s+/g, '') })}
+              />
+              {r.name && errors[i] && <p className="mt-1 text-[11px] text-red-300">{errors[i]}</p>}
+            </div>
+            <Input value={r.label} placeholder="Nome na tela (opcional)" maxLength={80}
+              onChange={(e) => set(i, { label: e.target.value })} />
+            <Input type="number" min={0} value={r.value} placeholder="Valor padrão"
+              onChange={(e) => set(i, { value: e.target.value })} />
+            <Button size="sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              remover
+            </Button>
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={rows.length >= 20} onClick={() => setRows([...rows, { name: '', label: '', value: '' }])}>
+            + adicionar evento
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || !dirty || invalid}
+            onClick={async () => {
+              setBusy(true)
+              setMsg(null)
+              try {
+                const r = await crmApi.saveCustomEvents(
+                  numberId,
+                  rows.map((x) => ({ name: x.name.trim(), label: x.label.trim(), value: x.value === '' ? null : Number(x.value) })),
+                )
+                forgetLineCustomEvents(numberId)
+                setSaved(r.events)
+                setRows(toRows(r.events))
+                setMsg({ tone: 'good', text: 'Eventos salvos. Já aparecem no CRM desta linha.' })
+              } catch (e) {
+                setMsg({ tone: 'bad', text: (e as Error).message })
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'salvando…' : 'Salvar eventos'}
+          </Button>
+        </div>
+        <p className="max-w-3xl text-[11px] leading-relaxed text-ink-500">
+          Saem pela API de Conversões com esse nome e o <code className="font-mono">ctwa_clid</code> do anúncio. No
+          Gerenciador de Eventos, crie uma conversão personalizada com o mesmo nome para usar nas campanhas. O valor
+          padrão já vem preenchido no disparo (dá para mudar na hora).
+        </p>
+        {msg && <Banner tone={msg.tone}>{msg.text}</Banner>}
+      </div>
+    </Card>
+  )
+}
+
 export default function Tracking({ onChanged }: { onChanged: () => void }) {
   const { numberId, current, numbers, reload, loading } = useNumber()
   const [catalog, setCatalog] = useState<RuleCatalog | null>(null)
@@ -948,6 +1052,8 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
       <QuickFireTest instance={current} catalog={catalog} nudge={testNudge} />
 
       <TmpVersionTest numberId={current.id} /> {/* DESCARTAVEL */}
+
+      <LineCustomEvents numberId={current.id} />
 
       <ObjectiveEvents instance={current} catalog={catalog} onSaved={refresh} />
 

@@ -624,6 +624,8 @@ export type CrmContact = {
   deal_value?: number | null
   /** soma do valor das conversões disparadas (sem as de teste) */
   conversion_value?: number
+  /** valor do orçamento/proposta enviado */
+  quote_value?: number | null
   note: string | null
   origin: 'webhook' | 'sync' | 'simulado' | string
   unread_count: number
@@ -827,7 +829,20 @@ export type CrmActivity = {
   cursor: string
 }
 
+/** Evento personalizado da linha (aba Rastreamento) — aparece no “Escolher evento” do CRM. */
+export type LineCustomEvent = { name: string; label: string; value: number | null }
+
 export const crmApi = {
+  customEvents: (numberId: number) =>
+    request<{ events: LineCustomEvent[] }>(`/api/crm/numbers/${numberId}/custom-events`),
+  saveCustomEvents: (numberId: number, events: LineCustomEvent[]) =>
+    request<{ events: LineCustomEvent[] }>(`/api/crm/numbers/${numberId}/custom-events`, {
+      method: 'PUT',
+      body: JSON.stringify({ events }),
+    }),
+  /** Relatório comercial (Excel) da semana que começa em `start` (AAAA-MM-DD); sem ela, últimos 7 dias. */
+  commercialReport: (numberId: number | undefined, start: string | undefined, filename: string) =>
+    download(`/api/crm/reports/commercial.xlsx${qs({ number_id: numberId, start })}`, filename),
   funnel: (numberId: number) => request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`),
   saveFunnel: (numberId: number, body: { preset: string; labels?: Partial<Record<CrmStage, string>>; hidden?: CrmStage[] }) =>
     request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`, { method: 'PUT', body: JSON.stringify(body) }),

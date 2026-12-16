@@ -10,6 +10,8 @@ MESMOS endpoints: o que muda e a ordenacao e o que cada uma pede de detalhe.
 """
 
 import logging
+import re
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -22,7 +24,8 @@ from app import campaigns as campaigns_service
 from app import funnel as funnel_service
 from app import journey as journey_service
 from app import crm as crm_service
-from app import crm_search
+from app import crm_search, reports
+from app.services import rules as rules_engine
 from app import media as media_service
 from app import numbers as numbers_service
 from app import settings_store
@@ -64,6 +67,7 @@ def serialize(
             "perdido": contact.lost_at,
         },
         "deal_value": contact.deal_value,
+        "quote_value": contact.quote_value,
         # soma do valor das conversoes disparadas (sem as de teste): o kanban mostra
         # no card e soma na coluna
         "conversion_value": round(conversion_value or 0.0, 2),
@@ -183,6 +187,64 @@ def _funnel_out(number: WaNumber) -> dict:
         **funnel_service.funnel_config(number.overrides),
         "presets": [{"id": k, **v} for k, v in funnel_service.PRESETS.items()],
     }
+
+
+@router.get("/reports/commercial.xlsx")
+async def commercial_report(
+    number_id: int | None = Query(default=None),
+    start: date | None = Query(default=None, description="primeiro dia da semana (AAAA-MM-DD); padrão: últimos 7 dias"),
+    session: AsyncSession = Depends(get_session),
+):
+    """Relatório comercial da semana em Excel — só leads de anúncio."""
+    if number_id is not None:
+        await _require_number(session, number_id)
+        ids = [number_id]
+    else:
+        allowed = access.allowed()
+        stmt = select(WaNumber.id).where(WaNumber.active.is_(True))
+        if allowed is not None:
+            stmt = stmt.where(WaNumber.id.in_(allowed or [-1]))
+        ids = list((await session.execute(stmt)).scalars().all())
+    first, last = reports.week_bounds(start)
+    data = await reports.collect(session, ids, first, last)
+    body = reports.build_xlsx(data)
+    who = data["numbers"][number_id].label if number_id is not None else "todas-as-linhas"
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", who).strip("-") or "linha"
+    filename = f"relatorio-comercial-{slug}-{first.isoformat()}-a-{last.isoformat()}.xlsx"
+    return Response(
+        content=body,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+class CustomEventIn(BaseModel):
+    name: str
+    label: str = ""
+    value: float | None = None
+
+
+class CustomEventsIn(BaseModel):
+    events: list[CustomEventIn]
+
+
+@router.get("/numbers/{number_id}/custom-events")
+async def get_custom_events(number_id: int, session: AsyncSession = Depends(get_session)):
+    """Eventos personalizados da linha: aparecem no "Escolher evento" do CRM."""
+    number = await _require_number(session, number_id)
+    return {"events": rules_engine.line_custom_events(number.overrides)}
+
+
+@router.put("/numbers/{number_id}/custom-events")
+async def save_custom_events(number_id: int, payload: CustomEventsIn, session: AsyncSession = Depends(get_session)):
+    number = await _require_number(session, number_id)
+    try:
+        cleaned = rules_engine.clean_custom_events([e.model_dump() for e in payload.events])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    number.overrides = {**(number.overrides or {}), "custom_events": cleaned}
+    await session.commit()
+    return {"events": cleaned}
 
 
 @router.get("/numbers/{number_id}/funnel")
@@ -699,6 +761,8 @@ class ContactPatch(BaseModel):
     stage: str | None = None
     # valor do fechamento (receita do funil); so vale com a etapa "fechado"
     deal_value: float | None = None
+    # valor do orcamento/proposta enviado; vale em qualquer etapa
+    quote_value: float | None = None
     note: str | None = None
     name: str | None = None
     mark_read: bool = False
@@ -718,6 +782,10 @@ async def patch_contact(
             funnel_service.set_manual(contact, payload.stage, payload.deal_value)
     if payload.deal_value is not None and (payload.stage or contact.stage) == "fechado":
         contact.deal_value = payload.deal_value
+    if payload.quote_value is not None:
+        if payload.quote_value < 0:
+            raise HTTPException(status_code=400, detail="Valor do orçamento não pode ser negativo.")
+        contact.quote_value = payload.quote_value or None
     if payload.note is not None:
         contact.note = payload.note or None
     if payload.name is not None:

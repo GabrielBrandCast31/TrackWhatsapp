@@ -17,15 +17,17 @@ import {
   stripJourneyRef,
 } from '../api'
 import { ContactAttendanceCard } from '../AttendanceParts'
+import { CommercialReportButton } from '../CommercialReport'
 import { ContactFormAnswers } from '../forms/ContactFormAnswers'
 import EventPicker, { customEventError } from '../EventPicker'
+import { useLineCustomEvents } from '../lineEvents'
 import { ContactJourney, LeadTimelineView } from '../JourneyView'
 import { ChannelIcon, ObjectiveChip, SourceDetails, SourceTag } from '../LeadSource'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
 import { MessageMedia } from '../MessageMedia'
 import { MessagePayloadToggle } from '../MessagePayload'
 import { useNumber } from '../numberContext'
-import { FunnelPicker, FunnelProvider, useFunnel, useFunnelConfig } from '../funnel'
+import { askMoney, FunnelPicker, FunnelProvider, isQuoteStage, useFunnel, useFunnelConfig } from '../funnel'
 import {
   Badge,
   Banner,
@@ -340,6 +342,54 @@ function useEventCatalog() {
   return events
 }
 
+/** Fechamento pede o valor da venda; a etapa de orçamento/proposta, o valor do orçamento.
+ *  null = o usuário cancelou a mudança. */
+function askStageValue(stage: CrmStage, stageLabel: string): Record<string, number> | null {
+  if (stage === 'fechado') {
+    const v = askMoney('Valor do fechamento (R$) — deixe em branco se não souber')
+    return v === null ? null : v === undefined ? {} : { deal_value: v }
+  }
+  if (isQuoteStage(stage, stageLabel)) {
+    const v = askMoney(`Valor do ${stageLabel.toLowerCase().includes('proposta') ? 'da proposta' : 'orçamento'} (R$) — deixe em branco se não souber`)
+    return v === null ? null : v === undefined ? {} : { quote_value: v }
+  }
+  return {}
+}
+
+/** Valores do lead (orçamento e fechamento), com edição — o kanban soma estes valores. */
+function StageValues({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
+  const { label } = useFunnel()
+  const quoteName = isQuoteStage('agendado', label('agendado')) ? label('agendado') : 'Orçamento'
+  const edit = async (field: 'quote_value' | 'deal_value', question: string) => {
+    const v = askMoney(question)
+    if (v === null) return
+    await crmApi.patch(detail.id, { [field]: v ?? 0, ...(field === 'deal_value' ? { stage: detail.stage } : {}) })
+    await onChanged()
+  }
+  const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  return (
+    <div className="mt-2.5 flex flex-wrap gap-2 text-[11.5px]">
+      <button
+        type="button"
+        onClick={() => void edit('quote_value', `Valor (R$) de “${quoteName}” — em branco apaga`)}
+        className="rounded-lg border border-ink-800 px-2.5 py-1 text-ink-300 hover:border-ink-600"
+        title="Valor do orçamento/proposta enviado"
+      >
+        {quoteName}: <strong className="text-ink-100">{detail.quote_value ? brl(detail.quote_value) : '—'}</strong>
+      </button>
+      {detail.stage === 'fechado' && (
+        <button
+          type="button"
+          onClick={() => void edit('deal_value', 'Valor do fechamento (R$)')}
+          className="rounded-lg border border-ink-800 px-2.5 py-1 text-ink-300 hover:border-ink-600"
+        >
+          {label('fechado')}: <strong className="text-wa-500">{detail.deal_value ? brl(detail.deal_value) : '—'}</strong>
+        </button>
+      )}
+    </div>
+  )
+}
+
 function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const { label, stages } = useFunnel()
@@ -354,17 +404,11 @@ function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () =
           disabled={busy}
           onClick={async () => {
             if (s === detail.stage) return
-            // fechamento pede o valor: é a receita do funil
-            let deal_value: number | undefined
-            if (s === 'fechado') {
-              const raw = window.prompt('Valor do fechamento (R$) — deixe em branco se não souber', '')
-              if (raw === null) return
-              const n = Number(raw.replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3})/g, '').replace(',', '.'))
-              if (raw.trim() && Number.isFinite(n)) deal_value = n
-            }
+            const extra = askStageValue(s, label(s))
+            if (extra === null) return
             setBusy(true)
             try {
-              await crmApi.patch(detail.id, { stage: s, deal_value })
+              await crmApi.patch(detail.id, { stage: s, ...extra })
               await onChanged()
             } finally {
               setBusy(false)
@@ -439,7 +483,20 @@ function NoteBox({ detail, onSaved }: { detail: CrmContactDetail; onSaved: () =>
  *  campanha do lead pede (Cadastros → Lead, Vendas → Purchase…) na hora do envio. */
 function FireBox({ contact, onFired }: { contact: CrmContactDetail; onFired: () => Promise<void> }) {
   const src = contact.source
-  const events = useEventCatalog()
+  const catalog = useEventCatalog()
+  const lineEvents = useLineCustomEvents(contact.wa_number_id)
+  // os da linha vêm primeiro: são os que o cliente usa no dia a dia
+  const events = useMemo(
+    () => [
+      ...lineEvents.map((e) => ({
+        name: e.name,
+        label: `★ ${e.label ? `${e.label} — ${e.name}` : e.name}${e.value ? ` (R$ ${e.value.toLocaleString('pt-BR')})` : ''}`,
+        accepts_value: true,
+      })),
+      ...catalog.filter((c) => !lineEvents.some((e) => e.name === c.name)),
+    ],
+    [catalog, lineEvents],
+  )
   const [mode, setMode] = useState<'objective' | 'custom'>('objective')
   const [eventName, setEventName] = useState(src.suggested_event)
   const [value, setValue] = useState('')
@@ -493,7 +550,12 @@ function FireBox({ contact, onFired }: { contact: CrmContactDetail; onFired: () 
             value={eventName}
             events={events}
             optionSuffix={(name) => (name === src.suggested_event ? ' — sugerido' : '')}
-            onChange={setEventName}
+            onChange={(name) => {
+              setEventName(name)
+              // evento da linha com valor padrão: já preenche (dá pra mudar)
+              const preset = lineEvents.find((e) => e.name === name)
+              if (preset?.value) setValue(String(preset.value))
+            }}
           />
         </Field>
       )}
@@ -859,6 +921,7 @@ function ContactInfo({
     <>
       <Section title="Etapa">
         <StagePills detail={detail} onChanged={refresh} />
+        <StageValues detail={detail} onChanged={refresh} />
       </Section>
       <ContactFormAnswers contactId={detail.id} render={(body) => <Section title="Formulário respondido">{body}</Section>} />
       <Section
@@ -1298,11 +1361,18 @@ function ContactPanel({
 
 const BRL = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
-/** Valor do card: o das conversões disparadas; sem elas, o valor do fechamento. */
-function cardValue(c: CrmContact): { value: number; from: 'conversao' | 'fechamento' | null } {
+/** Valor do card: o das conversões disparadas; sem elas, o do fechamento; sem ele, o do orçamento. */
+function cardValue(c: CrmContact): { value: number; from: 'conversao' | 'fechamento' | 'orcamento' | null } {
   if (c.conversion_value && c.conversion_value > 0) return { value: c.conversion_value, from: 'conversao' }
   if (c.deal_value && c.deal_value > 0) return { value: c.deal_value, from: 'fechamento' }
+  if (c.quote_value && c.quote_value > 0) return { value: c.quote_value, from: 'orcamento' }
   return { value: 0, from: null }
+}
+
+const VALUE_FROM: Record<'conversao' | 'fechamento' | 'orcamento', string> = {
+  conversao: 'Valor das conversões disparadas',
+  fechamento: 'Valor do fechamento (sem conversão com valor)',
+  orcamento: 'Valor do orçamento/proposta enviado',
 }
 
 function Kanban({
@@ -1311,7 +1381,7 @@ function Kanban({
   onOpen,
 }: {
   rows: CrmContact[]
-  onMove: (id: number, stage: CrmStage) => Promise<void>
+  onMove: (id: number, stage: CrmStage, extra?: Record<string, number>) => Promise<void>
   onOpen: (id: number) => void
 }) {
   const [over, setOver] = useState<CrmStage | null>(null)
@@ -1340,7 +1410,11 @@ function Kanban({
               e.preventDefault()
               setOver(null)
               const id = Number(e.dataTransfer.getData('text/plain'))
-              if (id) void onMove(id, stage)
+              const card = rows.find((c) => c.id === id)
+              if (!id || !card || card.stage === stage) return
+              const extra = askStageValue(stage, label(stage))
+              if (extra === null) return
+              void onMove(id, stage, extra)
             }}
             className={`w-[284px] shrink-0 rounded-xl border bg-ink-900 p-2.5 transition-colors ${
               over === stage ? 'border-wa-500' : 'border-ink-800'
@@ -1356,7 +1430,7 @@ function Kanban({
             {total > 0 && (
               <div
                 className="mb-2 flex items-center justify-between rounded-lg border border-wa-500/30 bg-wa-900/30 px-2.5 py-1.5"
-                title="Soma do valor das conversões disparadas dos cards desta coluna (sem as de teste). Card sem conversão com valor entra pelo valor do fechamento."
+                title="Soma dos valores dos cards desta coluna: conversões disparadas (sem as de teste); sem elas, o fechamento; sem ele, o orçamento/proposta."
               >
                 <span className="text-[10.5px] uppercase tracking-wide text-ink-400">Total</span>
                 <span className="font-mono text-sm font-semibold text-wa-500">{BRL(total)}</span>
@@ -1383,11 +1457,7 @@ function Kanban({
                     {cardValue(c).value > 0 && (
                       <span
                         className="shrink-0 rounded-md bg-wa-900/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-wa-500"
-                        title={
-                          cardValue(c).from === 'conversao'
-                            ? 'Valor das conversões disparadas'
-                            : 'Valor do fechamento (sem conversão com valor)'
-                        }
+                        title={VALUE_FROM[cardValue(c).from ?? 'conversao']}
                       >
                         {BRL(cardValue(c).value)}
                       </span>
@@ -1726,11 +1796,11 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
     if (v === 'kanban') setSelectedId(null)
   }
 
-  const move = async (id: number, stage: CrmStage) => {
+  const move = async (id: number, stage: CrmStage, extra: Record<string, number> = {}) => {
     // otimista: o card muda de coluna na hora, e o servidor confirma depois
-    setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage } : c)))
+    setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {
-      await crmApi.patch(id, { stage })
+      await crmApi.patch(id, { stage, ...extra })
       await refresh()
     } catch (e) {
       setMsg({ tone: 'bad', text: (e as Error).message })
@@ -1796,6 +1866,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
               ))}
             </div>
             <LiveDot on={live} at={liveAt} />
+            <CommercialReportButton numberId={numberId} label={current?.label} />
             <Button
               size="sm"
               variant="primary"
