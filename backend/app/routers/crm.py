@@ -10,8 +10,8 @@ MESMOS endpoints: o que muda e a ordenacao e o que cada uma pede de detalhe.
 """
 
 import logging
-import re
-from datetime import date
+from datetime import date, datetime, timezone
+from datetime import time as dtime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from app import funnel as funnel_service
 from app import journey as journey_service
 from app import crm as crm_service
 from app import crm_search, reports
+from app.attendance import TZ as attendance_tz
 from app.firing import close_events_config, fire_on_close
 from app.services import rules as rules_engine
 from app import media as media_service
@@ -190,13 +191,14 @@ def _funnel_out(number: WaNumber) -> dict:
     }
 
 
-@router.get("/reports/commercial.xlsx")
+@router.get("/reports/commercial.html")
 async def commercial_report(
     number_id: int | None = Query(default=None),
     start: date | None = Query(default=None, description="primeiro dia da semana (AAAA-MM-DD); padrão: últimos 7 dias"),
+    funnel: str | None = Query(default=None, description="modelo de funil; padrão: o funil salvo da linha"),
     session: AsyncSession = Depends(get_session),
 ):
-    """Relatório comercial da semana em Excel — só leads de anúncio."""
+    """Relatório comercial da semana, pronto pro cliente (HTML, salva em PDF) — só leads de anúncio."""
     if number_id is not None:
         await _require_number(session, number_id)
         ids = [number_id]
@@ -206,17 +208,11 @@ async def commercial_report(
         if allowed is not None:
             stmt = stmt.where(WaNumber.id.in_(allowed or [-1]))
         ids = list((await session.execute(stmt)).scalars().all())
+    if funnel is not None and funnel not in funnel_service.PRESETS:
+        raise HTTPException(status_code=400, detail="Modelo de funil desconhecido.")
     first, last = reports.week_bounds(start)
     data = await reports.collect(session, ids, first, last)
-    body = reports.build_xlsx(data)
-    who = data["numbers"][number_id].label if number_id is not None else "todas-as-linhas"
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", who).strip("-") or "linha"
-    filename = f"relatorio-comercial-{slug}-{first.isoformat()}-a-{last.isoformat()}.xlsx"
-    return Response(
-        content=body,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return Response(content=reports.build_html(data, funnel), media_type="text/html; charset=utf-8")
 
 
 class CustomEventIn(BaseModel):
@@ -792,6 +788,8 @@ class ContactPatch(BaseModel):
     deal_value: float | None = None
     # valor do orcamento/proposta enviado; vale em qualquer etapa
     quote_value: float | None = None
+    # data da venda (opcional, recomendada): so vale com a etapa "fechado"
+    closed_on: date | None = None
     note: str | None = None
     name: str | None = None
     mark_read: bool = False
@@ -813,6 +811,11 @@ async def patch_contact(
             funnel_service.set_manual(contact, payload.stage, payload.deal_value)
     if payload.deal_value is not None and (payload.stage or contact.stage) == "fechado":
         contact.deal_value = payload.deal_value
+    if payload.closed_on is not None and (payload.stage or contact.stage) == "fechado":
+        if payload.closed_on > datetime.now(attendance_tz).date():
+            raise HTTPException(status_code=400, detail="A data da venda não pode ser no futuro.")
+        # meio-dia no fuso da plataforma: a data nao "escorrega" pro dia anterior em UTC
+        contact.closed_at = datetime.combine(payload.closed_on, dtime(12, 0), attendance_tz).astimezone(timezone.utc)
     if payload.quote_value is not None:
         if payload.quote_value < 0:
             raise HTTPException(status_code=400, detail="Valor do orçamento não pode ser negativo.")

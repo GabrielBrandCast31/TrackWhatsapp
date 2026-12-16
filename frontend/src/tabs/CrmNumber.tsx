@@ -21,6 +21,7 @@ import { CommercialReportButton } from '../CommercialReport'
 import { ContactFormAnswers } from '../forms/ContactFormAnswers'
 import EventPicker, { customEventError } from '../EventPicker'
 import { useLineCustomEvents } from '../lineEvents'
+import { askCloseSale } from '../CloseSaleDialog'
 import { ContactJourney, LeadTimelineView } from '../JourneyView'
 import { ChannelIcon, ObjectiveChip, SourceDetails, SourceTag } from '../LeadSource'
 import { CrmSearchPanel, type SearchMode } from '../CrmSearch'
@@ -344,11 +345,8 @@ function useEventCatalog() {
 
 /** Fechamento pede o valor da venda; a etapa de orçamento/proposta, o valor do orçamento.
  *  null = o usuário cancelou a mudança. */
-function askStageValue(stage: CrmStage, stageLabel: string): Record<string, number> | null {
-  if (stage === 'fechado') {
-    const v = askMoney('Valor do fechamento (R$) — deixe em branco se não souber')
-    return v === null ? null : v === undefined ? {} : { deal_value: v }
-  }
+async function askStageValue(stage: CrmStage, stageLabel: string): Promise<Record<string, number | string> | null> {
+  if (stage === 'fechado') return askCloseSale(stageLabel)
   if (isQuoteStage(stage, stageLabel)) {
     const v = askMoney(`Valor do ${stageLabel.toLowerCase().includes('proposta') ? 'da proposta' : 'orçamento'} (R$) — deixe em branco se não souber`)
     return v === null ? null : v === undefined ? {} : { quote_value: v }
@@ -380,10 +378,23 @@ function StageValues({ detail, onChanged }: { detail: CrmContact; onChanged: () 
       {detail.stage === 'fechado' && (
         <button
           type="button"
-          onClick={() => void edit('deal_value', 'Valor do fechamento (R$)')}
+          onClick={async () => {
+            const closedAt = detail.milestones?.fechado
+            const r = await askCloseSale(label('fechado'), {
+              value: detail.deal_value,
+              date: closedAt ? new Date(closedAt).toLocaleDateString('sv-SE') : null,
+            })
+            if (r === null) return
+            await crmApi.patch(detail.id, { stage: 'fechado', deal_value: r.deal_value ?? 0, closed_on: r.closed_on })
+            await onChanged()
+          }}
+          title="Valor e data da venda"
           className="rounded-lg border border-ink-800 px-2.5 py-1 text-ink-300 hover:border-ink-600"
         >
           {label('fechado')}: <strong className="text-wa-500">{detail.deal_value ? brl(detail.deal_value) : '—'}</strong>
+          {detail.milestones?.fechado && (
+            <span className="text-ink-500"> · {new Date(detail.milestones.fechado).toLocaleDateString('pt-BR')}</span>
+          )}
         </button>
       )}
     </div>
@@ -405,7 +416,7 @@ function StagePills({ detail, onChanged }: { detail: CrmContact; onChanged: () =
           disabled={busy}
           onClick={async () => {
             if (s === detail.stage) return
-            const extra = askStageValue(s, label(s))
+            const extra = await askStageValue(s, label(s))
             if (extra === null) return
             setBusy(true)
             try {
@@ -1384,7 +1395,7 @@ function Kanban({
   onOpen,
 }: {
   rows: CrmContact[]
-  onMove: (id: number, stage: CrmStage, extra?: Record<string, number>) => Promise<void>
+  onMove: (id: number, stage: CrmStage, extra?: Record<string, number | string>) => Promise<void>
   onOpen: (id: number) => void
 }) {
   const [over, setOver] = useState<CrmStage | null>(null)
@@ -1415,9 +1426,9 @@ function Kanban({
               const id = Number(e.dataTransfer.getData('text/plain'))
               const card = rows.find((c) => c.id === id)
               if (!id || !card || card.stage === stage) return
-              const extra = askStageValue(stage, label(stage))
-              if (extra === null) return
-              void onMove(id, stage, extra)
+              void askStageValue(stage, label(stage)).then((extra) => {
+                if (extra !== null) void onMove(id, stage, extra)
+              })
             }}
             className={`w-[284px] shrink-0 rounded-xl border bg-ink-900 p-2.5 transition-colors ${
               over === stage ? 'border-wa-500' : 'border-ink-800'
@@ -1799,7 +1810,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
     if (v === 'kanban') setSelectedId(null)
   }
 
-  const move = async (id: number, stage: CrmStage, extra: Record<string, number> = {}) => {
+  const move = async (id: number, stage: CrmStage, extra: Record<string, number | string> = {}) => {
     // otimista: o card muda de coluna na hora, e o servidor confirma depois
     setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {

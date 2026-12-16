@@ -97,6 +97,21 @@ async def main():
         await http.patch(f"/api/crm/contacts/{D}", headers=H, json={"stage": "agendado", "quote_value": 700})
         check("orçamento não dispara nada", await events(D) == [])
 
+        print("data da venda")
+        async with SessionLocal() as s:
+            e = Contact(wa_id="5531900000009", wa_number_id=L, utm={}, stage="agendado")
+            s.add(e)
+            await s.commit()
+            E = e.id
+        r = await http.patch(f"/api/crm/contacts/{E}", headers=H,
+                             json={"stage": "fechado", "deal_value": 500, "closed_on": "2026-12-01"})
+        check("grava a data informada", r.status_code == 200
+              and r.json()["milestones"]["fechado"].startswith("2026-12-01"), r.json().get("milestones"))
+        r = await http.patch(f"/api/crm/contacts/{E}", headers=H, json={"closed_on": "2099-01-01"})
+        check("recusa data no futuro", r.status_code == 400)
+        r = await http.patch(f"/api/crm/contacts/{E}", headers=H, json={"stage": "fechado", "closed_on": "2026-11-28"})
+        check("corrige a data depois", r.json()["milestones"]["fechado"].startswith("2026-11-28"), r.json()["milestones"])
+
         print("configuração da linha")
         r = await http.put(f"/api/crm/numbers/{L}/close-events", headers=H,
                            json={"purchase": True, "mql": True, "mql_event": "MQL"})

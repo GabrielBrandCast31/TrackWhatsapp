@@ -848,9 +848,10 @@ export const crmApi = {
   closeEvents: (numberId: number) => request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`),
   saveCloseEvents: (numberId: number, body: CloseEventsConfig) =>
     request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`, { method: 'PUT', body: JSON.stringify(body) }),
-  /** Relatório comercial (Excel) da semana que começa em `start` (AAAA-MM-DD); sem ela, últimos 7 dias. */
-  commercialReport: (numberId: number | undefined, start: string | undefined, filename: string) =>
-    download(`/api/crm/reports/commercial.xlsx${qs({ number_id: numberId, start })}`, filename),
+  /** Relatório comercial (HTML pronto pro cliente) da semana que começa em `start` (AAAA-MM-DD);
+   *  `funnel` = modelo de funil (vazio = o funil salvo da linha). */
+  commercialReport: (numberId: number | undefined, start: string | undefined, funnel?: string) =>
+    fetchBlob(`/api/crm/reports/commercial.html${qs({ number_id: numberId, start, funnel: funnel || undefined })}`),
   funnel: (numberId: number) => request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`),
   saveFunnel: (numberId: number, body: { preset: string; labels?: Partial<Record<CrmStage, string>>; hidden?: CrmStage[] }) =>
     request<CrmFunnelResponse>(`/api/crm/numbers/${numberId}/funnel`, { method: 'PUT', body: JSON.stringify(body) }),

@@ -504,7 +504,7 @@ export default function CrmCloud({ onChanged }: { onChanged: () => void }) {
     if (v === 'kanban') setSelectedId(null)
   }
 
-  const move = async (id: number, stage: CrmStage, extra: Record<string, number> = {}) => {
+  const move = async (id: number, stage: CrmStage, extra: Record<string, number | string> = {}) => {
     setRows((prev) => prev.map((c) => (c.id === id ? { ...c, stage, ...extra } : c)))
     try {
       const res = await crmApi.patch(id, { stage, ...extra })

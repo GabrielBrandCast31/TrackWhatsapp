@@ -2,7 +2,7 @@
 
     cd backend && ./.venv/bin/python tests/test_custom_events_report.py
 """
-import asyncio, io, os, pathlib, sys, tempfile
+import asyncio, os, pathlib, sys, tempfile
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -12,7 +12,6 @@ os.environ["ADMIN_USER"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "admin-senha-forte"
 
 from httpx import ASGITransport, AsyncClient
-from openpyxl import load_workbook
 
 from app import auth
 from app.db import SessionLocal, init_db
@@ -103,56 +102,40 @@ async def main():
         rows = {c["id"]: c for c in (await http.get(f"/api/crm/contacts?number_id={A}", headers=H)).json()}
         check("lista traz o valor do orçamento", rows[ids["form"]]["quote_value"] == 1800.5)
 
-        print("relatório comercial")
-        r = await http.get(f"/api/crm/reports/commercial.xlsx?number_id={A}", headers=H)
-        check("baixa o .xlsx", r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
-              and "relatorio-comercial-Cl" in r.headers["content-disposition"], (r.status_code, r.text[:200]))
-        wb = load_workbook(io.BytesIO(r.content))
-        check("quatro abas", wb.sheetnames == ["Resumo", "Campanhas", "Leads", "Por dia"], wb.sheetnames)
-        leads = list(wb["Leads"].iter_rows(min_row=2, values_only=True))
-        names = sorted(row[2] for row in leads)
-        check("só leads de anúncio da semana (CTWA + formulário pago)", names == ["Ana", "Bia"], names)
-        head = [c.value for c in wb["Leads"][1]]
-        ana = dict(zip(head, next(r_ for r_ in leads if r_[2] == "Ana")))
-        bia = dict(zip(head, next(r_ for r_ in leads if r_[2] == "Bia")))
-        check("etapa com o nome do funil da linha", ana["Etapa atual"] == "Serviço fechado", ana["Etapa atual"])
-        check("valores do lead", ana["Valor fechamento"] == 3000 and ana["Valor orçamento"] == 3500
-              and ana["Valor conversões"] == 3000, ana)
-        check("conversão de teste fica de fora", ana["Conversões enviadas"].startswith("Purchase")
-              and "Lead" not in ana["Conversões enviadas"], ana["Conversões enviadas"])
-        check("tempo da 1ª resposta", ana["1ª resposta (min)"] == 12.0, ana["1ª resposta (min)"])
-        check("formulário com as respostas", "Quando?: Esta semana" in bia["Formulário"]
-              and "[qualificado]" in bia["Formulário"], bia["Formulário"])
-        check("utm do formulário pago", bia["utm_campaign"] == "[LEAD] Recife" and "Instagram" in bia["Origem"], bia)
-        resumo = {row[0]: row[1] for row in wb["Resumo"].iter_rows(min_row=5, values_only=True) if row[0]}
-        check("resumo: 2 leads, 1 fechado", resumo.get("Leads de anúncio") == 2
-              and resumo.get("Chegaram em “Serviço fechado”") == 1, resumo)
-        check("resumo: orçamentos somados", resumo.get("Valor em orçamentos/propostas") == 5300.5, resumo)
-        check("resumo: valor fechado", resumo.get("Valor fechado") == 3000, resumo)
-        dias = list(wb["Por dia"].iter_rows(min_row=2, values_only=True))
-        check("por dia: 7 dias", len(dias) == 7, len(dias))
+        print("relatório comercial (HTML)")
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}", headers=H)
+        page = r.text
+        check("abre o HTML", r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+              and page.startswith("<!DOCTYPE html>"), (r.status_code, page[:120]))
+        check("cliente e modelo do funil da linha", "Clínica Dr. João" in page and "Serviços / orçamento" in page)
+        check("só leads de anúncio (Ana e Bia, sem Caio)", "<td>Ana</td>" in page and "<td>Bia</td>" in page
+              and "Caio" not in page)
+        check("números do modelo de serviços", "Orçamento enviado" in page and "Serviço fechado" in page
+              and "Valor em orçamento enviado" in page, "")
+        check("valor fechado e orçamentos", "R$ 3.000,00" in page and "R$ 5.300,50" in page)
+        check("tempo médio de resposta", "12 min" in page)
+        check("botão de salvar em PDF", "window.print()" in page)
+        check("sem script de terceiros", "<script" not in page)
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}&funnel=clinica", headers=H)
+        check("outro modelo: clínica", "Clínica / saúde" in r.text and "Compareceu" in r.text
+              and "Serviço fechado" not in r.text, "")
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}&funnel=inventado", headers=H)
+        check("modelo desconhecido: 400", r.status_code == 400)
+
         async with SessionLocal() as s:
             evil = await s.get(Contact, ids["form"])
-            evil.note = '=HYPERLINK("http://x.example","clique")'
-            evil.utm = {**evil.utm, "utm_content": "+cmd|' /C calc'!A0"}
+            evil.name = '<script>alert(1)</script>'
+            evil.utm = {**evil.utm, "utm_campaign": '<img src=x onerror=alert(2)>'}
             await s.commit()
-        r = await http.get(f"/api/crm/reports/commercial.xlsx?number_id={A}", headers=H)
-        wbx = load_workbook(io.BytesIO(r.content))
-        head = [c.value for c in wbx["Leads"][1]]
-        cells = {}
-        for row in wbx["Leads"].iter_rows(min_row=2):
-            if row[2].value == "Bia":
-                cells = dict(zip(head, row))
-        check("texto com = não vira fórmula", cells["Nota"].data_type == "s"
-              and cells["Nota"].value.startswith("=HYPERLINK"), (cells["Nota"].data_type, cells["Nota"].value))
-        check("utm com + continua texto", cells["utm_content"].data_type == "s")
-        r = await http.get(f"/api/crm/reports/commercial.xlsx?number_id={A}&start=2020-01-06", headers=H)
-        wb2 = load_workbook(io.BytesIO(r.content))
-        check("semana escolhida sem leads: planilha vazia mas válida",
-              r.status_code == 200 and wb2["Leads"].max_row == 1, wb2["Leads"].max_row)
-        r = await http.get("/api/crm/reports/commercial.xlsx", headers=H)
-        wb3 = load_workbook(io.BytesIO(r.content))
-        check("sem linha: todas as linhas do usuário", wb3["Leads"].max_row - 1 == 3, wb3["Leads"].max_row)
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}", headers=H)
+        check("texto do lead escapado (sem HTML injetado)", "<script>alert" not in r.text
+              and "<img src=x" not in r.text and "&lt;script&gt;" in r.text, "")
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}&start=2020-01-06", headers=H)
+        check("semana sem leads: página válida", r.status_code == 200 and "Nenhum lead de anúncio" in r.text)
+        r = await http.get("/api/crm/reports/commercial.html", headers=H)
+        check("sem linha: todas as linhas", r.status_code == 200 and "Outra" in r.text)
+        r = await http.get(f"/api/crm/reports/commercial.html?number_id={A}")
+        check("sem login: 401", r.status_code == 401)
 
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)
