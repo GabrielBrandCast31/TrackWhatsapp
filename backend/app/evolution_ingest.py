@@ -324,6 +324,13 @@ async def _apply_rules(
 
         # mover etapa nao depende de atribuicao: vale pra todo lead da linha
         moved = bool(rule.set_stage) and funnel.advance(contact, rule.set_stage, "rule")
+        # valor lido da mensagem vira o valor da etapa: orcamento/proposta ou venda,
+        # igual ao que o atendente digita ao mover o card a mao
+        if rule.set_stage and hit["value"]:
+            if rule.set_stage == "agendado":
+                contact.quote_value = hit["value"]
+            elif rule.set_stage == "fechado" and contact.stage == "fechado":
+                contact.deal_value = hit["value"]
         if rule.event_name == rules_engine.NO_EVENT:
             rule.hits = (rule.hits or 0) + 1
             rule.last_fired_at = datetime.now(timezone.utc)

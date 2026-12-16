@@ -8,6 +8,7 @@ import {
   type EvoInstance,
   type KeywordRule,
   type CloseEventsConfig,
+  type CrmStage,
   type LineCustomEvent,
   type MetaAppCheck,
   type MetaTestLead,
@@ -16,7 +17,8 @@ import {
   type SimulationResult,
 } from '../api'
 import EventPicker, { customEventError } from '../EventPicker'
-import { forgetLineCustomEvents } from '../lineEvents'
+import { forgetLineCustomEvents, useLineCustomEvents } from '../lineEvents'
+import { useFunnelConfig } from '../funnel'
 import { useNumber } from '../numberContext'
 import MetaConnect from './MetaConnect'
 import {
@@ -586,8 +588,24 @@ function RuleEditor({
 
   useEffect(() => setDraft(initial), [initial])
 
+  // nomes das etapas como estão no funil desta linha ("Orçamento enviado"…) e os
+  // eventos personalizados da linha no topo da lista
+  const lineFunnel = useFunnelConfig(numberId)
+  const lineEvents = useLineCustomEvents(numberId)
+  const events = useMemo(
+    () => [
+      ...lineEvents.map((e) => ({
+        name: e.name,
+        label: `★ ${e.label ? `${e.label} — ${e.name}` : e.name}`,
+        accepts_value: true,
+      })),
+      ...catalog.events.filter((c) => !lineEvents.some((e) => e.name === c.name)),
+    ],
+    [catalog.events, lineEvents],
+  )
+
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
-  const eventInfo = catalog.events.find((e) => e.name === draft.event_name)
+  const eventInfo = events.find((e) => e.name === draft.event_name)
   const isCustomEvent = !eventInfo
   const eventError = isCustomEvent ? customEventError(draft.event_name) : null
 
@@ -666,8 +684,8 @@ function RuleEditor({
           <Field label="Evento">
             <EventPicker
               value={draft.event_name}
-              events={catalog.events}
-              optionSuffix={(name) => (catalog.events.find((e) => e.name === name)?.accepts_value ? ' (aceita valor)' : '')}
+              events={events}
+              optionSuffix={(name) => (events.find((e) => e.name === name)?.accepts_value ? ' (aceita valor)' : '')}
               onChange={(name) => patch({ event_name: name })}
             />
           </Field>
@@ -681,11 +699,13 @@ function RuleEditor({
       >
         <Select value={draft.set_stage ?? ''} onChange={(e) => patch({ set_stage: e.target.value || null })}>
           <option value="">Não mexer na etapa</option>
-          {(catalog.stages ?? []).map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
+          {(catalog.stages ?? [])
+            .filter((s) => !lineFunnel.funnel.hidden.includes(s.value as CrmStage) || s.value === draft.set_stage)
+            .map((s) => (
+              <option key={s.value} value={s.value}>
+                {lineFunnel.label(s.value as CrmStage) || s.label}
+              </option>
+            ))}
         </Select>
       </Field>
 

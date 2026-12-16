@@ -172,6 +172,22 @@ def extract_money(text: str | None) -> float | None:
     return None
 
 
+def extract_money_near(keyword: str | None, text: str | None, mode: str = "broad") -> float | None:
+    """Valor da LINHA onde a palavra-chave aparece; sem valor nela, o da mensagem toda.
+
+    Orcamento costuma listar itens antes do total ("Pecas R$ 260" ... "Valor total:
+    R$ 380"): a regra "valor total" tem que pegar 380, nao o primeiro R$ da mensagem.
+    """
+    if not text:
+        return None
+    for line in str(text).splitlines():
+        if keyword_matches(keyword, line, mode):
+            found = extract_money(line)
+            if found is not None:
+                return found
+    return extract_money(text)
+
+
 def keyword_matches(keyword: str | None, text: str | None, mode: str) -> bool:
     """`exact` = a frase inteira aparece na ordem; `broad` = todas as palavras aparecem."""
     needle = normalize(keyword)
@@ -264,10 +280,10 @@ def evaluate(rule, text: str | None, direction: str | None = None) -> dict:
             "Valor fixo da regra." if out["value"] is not None else "Valor fixo não preenchido — evento sai sem valor."
         )
     elif value_mode == "extract":
-        found = extract_money(text)
+        found = extract_money_near(data.get("keyword"), text, mode)
         out["value"] = found
         out["value_note"] = (
-            "Valor lido da mensagem."
+            "Valor lido da mensagem (o da linha da palavra-chave, quando houver)."
             if found is not None
             else "Nenhum valor encontrado na mensagem — evento sai sem valor."
         )
