@@ -12,6 +12,8 @@ import {
   type CrmContactDetail,
   type CrmPipeline,
   type CrmStage,
+  type ContactFollowup,
+  type FollowupTaskOut,
   type LeadSource,
   type RuleCatalog,
   stripJourneyRef,
@@ -352,6 +354,83 @@ async function askStageValue(stage: CrmStage, stageLabel: string): Promise<Recor
     return v === null ? null : v === undefined ? {} : { quote_value: v }
   }
   return {}
+}
+
+const FU_STATUS: Record<FollowupTaskOut['status'], { text: string; tone: 'neutral' | 'info' | 'good' | 'bad' }> = {
+  pending: { text: 'programada', tone: 'info' },
+  sent: { text: 'enviada', tone: 'good' },
+  canceled: { text: 'cancelada', tone: 'neutral' },
+  error: { text: 'não enviada', tone: 'bad' },
+}
+
+/** Follow-up do lead: o que está programado e o que já saiu; iniciar e cancelar à mão. */
+function ContactFollowupBox({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
+  const [data, setData] = useState<ContactFollowup | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    crmApi
+      .contactFollowup(detail.id)
+      .then(setData)
+      .catch((e: Error) => setErr(e.message))
+  }, [detail.id, detail.stage, detail.last_message_at])
+
+  const act = async (fn: () => Promise<ContactFollowup>) => {
+    setBusy(true)
+    setErr(null)
+    try {
+      setData(await fn())
+      await onChanged()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!data) return err ? <p className="text-xs text-red-300">{err}</p> : null
+  // mostra a sequência mais recente (as anteriores canceladas ficam de fora)
+  const recent = data.tasks.slice(-5)
+  const fmt = (iso: string) =>
+    new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return (
+    <div className="space-y-2.5">
+      {recent.length === 0 ? (
+        <p className="text-xs text-ink-500">Nenhum follow-up programado para este lead.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {recent.map((t) => (
+            <li key={t.id} className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2">
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="font-semibold text-ink-200">{t.step}ª</span>
+                <span className="font-mono text-ink-400">{fmt(t.sent_at ?? t.due_at)}</span>
+                <Badge tone={FU_STATUS[t.status].tone}>{FU_STATUS[t.status].text}</Badge>
+              </div>
+              <p className="mt-1 line-clamp-2 text-[12px] text-ink-300">{t.text}</p>
+              {t.reason && t.status !== 'sent' && <p className="mt-0.5 text-[11px] text-ink-500">{t.reason}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        {data.active ? (
+          <Button size="sm" disabled={busy} onClick={() => void act(() => crmApi.cancelFollowup(detail.id))}>
+            Cancelar follow-up
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            disabled={busy || detail.stage === 'fechado' || detail.stage === 'perdido'}
+            onClick={() => void act(() => crmApi.startFollowup(detail.id))}
+          >
+            Iniciar follow-up
+          </Button>
+        )}
+      </div>
+      {err && <p className="text-xs text-red-300">{err}</p>}
+    </div>
+  )
 }
 
 /** Valores do lead (orçamento e fechamento), com edição — o kanban soma estes valores. */
@@ -936,6 +1015,12 @@ function ContactInfo({
       <Section title="Etapa">
         <StagePills detail={detail} onChanged={refresh} />
         <StageValues detail={detail} onChanged={refresh} />
+      </Section>
+      <Section
+        title="Follow-up"
+        info="Mensagens programadas quando o cliente pede para retornar (configurado em Rastreamento). Param sozinhas se o cliente responder ou o lead sair da coluna Follow-up."
+      >
+        <ContactFollowupBox detail={detail} onChanged={refresh} />
       </Section>
       <ContactFormAnswers contactId={detail.id} render={(body) => <Section title="Formulário respondido">{body}</Section>} />
       <Section

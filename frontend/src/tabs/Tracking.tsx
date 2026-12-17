@@ -8,6 +8,8 @@ import {
   type EvoInstance,
   type KeywordRule,
   type CloseEventsConfig,
+  type FollowupConfig,
+  type FollowupStep,
   type CrmStage,
   type LineCustomEvent,
   type MetaAppCheck,
@@ -1014,6 +1016,158 @@ function LineCustomEvents({ numberId }: { numberId: number }) {
   )
 }
 
+/** Follow-up programado: frases de "me chama depois" + sequência de mensagens. */
+function FollowupSettings({ numberId }: { numberId: number }) {
+  const [saved, setSaved] = useState<FollowupConfig | null>(null)
+  const [draft, setDraft] = useState<FollowupConfig | null>(null)
+  const [keywords, setKeywords] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+  const followLabel = useFunnelConfig(numberId).label('followup')
+
+  useEffect(() => {
+    setSaved(null)
+    setMsg(null)
+    crmApi
+      .followupConfig(numberId)
+      .then((c) => {
+        setSaved(c)
+        setDraft(c)
+        setKeywords(c.keywords.join('\n'))
+      })
+      .catch((e: Error) => setMsg({ tone: 'bad', text: e.message }))
+  }, [numberId])
+
+  if (!saved || !draft) return msg ? <Banner tone={msg.tone}>{msg.text}</Banner> : null
+  const body: FollowupConfig = {
+    ...draft,
+    keywords: keywords
+      .split('\n')
+      .map((k) => k.trim())
+      .filter(Boolean),
+  }
+  const strip = (c: FollowupConfig) => ({ ...c, channel: undefined })
+  const dirty = JSON.stringify(strip(body)) !== JSON.stringify(strip(saved))
+  const setStep = (i: number, patch: Partial<FollowupStep>) =>
+    setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
+
+  return (
+    <Card
+      title="Follow-up programado"
+      subtitle={`Quando o cliente pede para retornar, o lead vai para “${followLabel}” e as mensagens saem sozinhas. Não dispara evento de conversão.`}
+      actions={<Toggle checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} label="Ligado" />}
+    >
+      <div className="space-y-4">
+        {saved.channel === 'cloud' && (
+          <Banner tone="warn">
+            Linha da Cloud API: a Meta recusa texto livre fora da janela de 24h, então o follow-up não envia por aqui. Use
+            em linhas da Evolution.
+          </Banner>
+        )}
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Field
+            label="Frases que iniciam o follow-up (uma por linha)"
+            hint="A frase inteira precisa aparecer na mensagem; acento, maiúscula e pontuação não importam."
+          >
+            <Textarea rows={6} value={keywords} onChange={(e) => setKeywords(e.target.value)} />
+          </Field>
+          <div className="space-y-3">
+            <Field label="Quem escreve a frase">
+              <Select
+                value={draft.direction}
+                onChange={(e) => setDraft({ ...draft, direction: e.target.value as FollowupConfig['direction'] })}
+              >
+                <option value="customer">O cliente (“me chama semana que vem”)</option>
+                <option value="attendant">O atendente (“combinado, te chamo na segunda”)</option>
+                <option value="any">Qualquer um dos dois</option>
+              </Select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Enviar a partir de">
+                <Input type="time" value={draft.window_start} onChange={(e) => setDraft({ ...draft, window_start: e.target.value })} />
+              </Field>
+              <Field label="até">
+                <Input type="time" value={draft.window_end} onChange={(e) => setDraft({ ...draft, window_end: e.target.value })} />
+              </Field>
+            </div>
+            <Toggle
+              checked={draft.weekdays_only}
+              onChange={(v) => setDraft({ ...draft, weekdays_only: v })}
+              label="Só em dias úteis (seg a sex)"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Mensagens da sequência</p>
+          {draft.steps.map((step, i) => (
+            <div key={i} className="space-y-2 rounded-xl border border-ink-800 bg-ink-950/60 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-300">
+                <span className="font-semibold text-ink-100">{i + 1}ª mensagem</span>
+                <span>—</span>
+                <div className="w-20">
+                  <Input
+                    type="number"
+                    min={1}
+                    value={String(step.delay)}
+                    onChange={(e) => setStep(i, { delay: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="w-28">
+                  <Select value={step.unit} onChange={(e) => setStep(i, { unit: e.target.value as FollowupStep['unit'] })}>
+                    <option value="hours">hora(s)</option>
+                    <option value="days">dia(s)</option>
+                  </Select>
+                </div>
+                <span>{i === 0 ? 'depois do pedido' : 'depois da anterior'}</span>
+                <span className="flex-1" />
+                <TrashButton onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })} />
+              </div>
+              <Textarea rows={2} value={step.text} maxLength={1000} onChange={(e) => setStep(i, { text: e.target.value })} />
+            </div>
+          ))}
+          <Button
+            size="sm"
+            disabled={draft.steps.length >= 5}
+            onClick={() => setDraft({ ...draft, steps: [...draft.steps, { delay: 3, unit: 'days', text: '' }] })}
+          >
+            + adicionar mensagem
+          </Button>
+        </div>
+
+        <p className="max-w-3xl text-[11px] leading-relaxed text-ink-500">
+          Use <code className="font-mono">{'{nome}'}</code> para o primeiro nome do lead. A sequência para sozinha quando o
+          cliente responde ou quando o lead sai da coluna “{followLabel}” (fechou, perdeu, voltou a negociar). Mensagem
+          que vencer fora do horário sai no próximo horário permitido. Também dá para iniciar ou cancelar no painel do lead.
+        </p>
+        {msg && <Banner tone={msg.tone}>{msg.text}</Banner>}
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy || !dirty}
+          onClick={async () => {
+            setBusy(true)
+            setMsg(null)
+            try {
+              const c = await crmApi.saveFollowupConfig(numberId, body)
+              setSaved(c)
+              setDraft(c)
+              setKeywords(c.keywords.join('\n'))
+              setMsg({ tone: 'good', text: 'Follow-up salvo.' })
+            } catch (e) {
+              setMsg({ tone: 'bad', text: (e as Error).message })
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {busy ? 'salvando…' : 'Salvar follow-up'}
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
 /** O que sai sozinho quando o atendente move o lead para o fechamento. */
 function CloseEvents({ numberId }: { numberId: number }) {
   const [saved, setSaved] = useState<CloseEventsConfig | null>(null)
@@ -1182,6 +1336,8 @@ export default function Tracking({ onChanged }: { onChanged: () => void }) {
       <LineCustomEvents numberId={current.id} />
 
       <CloseEvents numberId={current.id} />
+
+      <FollowupSettings numberId={current.id} />
 
       <ObjectiveEvents instance={current} catalog={catalog} onSaved={refresh} />
 

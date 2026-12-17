@@ -210,6 +210,30 @@ class Contact(Base):
         return bool(self.ctwa_clid or self.gclid or self.wbraid or self.gbraid)
 
 
+class FollowupTask(Base):
+    """Uma mensagem de follow-up programada para um lead (app.followup).
+
+    A sequencia nasce quando o cliente pede pra retornar (ou o atendente inicia a
+    mao) e para sozinha se o cliente responder ou o lead sair da coluna Follow-up.
+    Nao dispara evento de conversao — so mensagem e etapa do funil.
+    """
+
+    __tablename__ = "followup_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    wa_number_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    step: Mapped[int] = mapped_column(Integer, default=1)
+    text: Mapped[str] = mapped_column(Text)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|canceled|error
+    source: Mapped[str] = mapped_column(String(16), default="keyword")              # keyword | manual
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wamid: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ContactTouch(Base):
     """Um ponto de contato do lead com uma midia, com data: visita ao site ou anuncio.
 

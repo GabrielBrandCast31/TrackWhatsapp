@@ -834,6 +834,30 @@ export type CrmActivity = {
 /** Evento personalizado da linha (aba Rastreamento) — aparece no “Escolher evento” do CRM. */
 export type LineCustomEvent = { name: string; label: string; value: number | null }
 
+/** Follow-up programado da linha (aba Rastreamento). */
+export type FollowupStep = { delay: number; unit: 'hours' | 'days'; text: string }
+export type FollowupConfig = {
+  enabled: boolean
+  keywords: string[]
+  direction: 'customer' | 'attendant' | 'any'
+  steps: FollowupStep[]
+  window_start: string
+  window_end: string
+  weekdays_only: boolean
+  channel?: string
+}
+export type FollowupTaskOut = {
+  id: number
+  step: number
+  text: string
+  due_at: string
+  status: 'pending' | 'sent' | 'canceled' | 'error'
+  source: 'keyword' | 'manual'
+  reason: string | null
+  sent_at: string | null
+}
+export type ContactFollowup = { active: boolean; stage: CrmStage; tasks: FollowupTaskOut[] }
+
 /** O que dispara sozinho quando o lead é movido à mão para o fechamento. */
 export type CloseEventsConfig = { purchase: boolean; mql: boolean; mql_event: string; mql_on_quote: boolean }
 
@@ -845,6 +869,14 @@ export const crmApi = {
       method: 'PUT',
       body: JSON.stringify({ events }),
     }),
+  followupConfig: (numberId: number) => request<FollowupConfig>(`/api/crm/numbers/${numberId}/followup`),
+  saveFollowupConfig: (numberId: number, body: FollowupConfig) =>
+    request<FollowupConfig>(`/api/crm/numbers/${numberId}/followup`, { method: 'PUT', body: JSON.stringify(body) }),
+  contactFollowup: (contactId: number) => request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`),
+  startFollowup: (contactId: number) =>
+    request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`, { method: 'POST' }),
+  cancelFollowup: (contactId: number) =>
+    request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`, { method: 'DELETE' }),
   closeEvents: (numberId: number) => request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`),
   saveCloseEvents: (numberId: number, body: CloseEventsConfig) =>
     request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`, { method: 'PUT', body: JSON.stringify(body) }),

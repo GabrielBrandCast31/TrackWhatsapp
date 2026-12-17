@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import broadcasts, campaigns, funnel, journey, touches
+from app import broadcasts, campaigns, followup, funnel, journey, touches
 from app import numbers as numbers_service
 from app import settings_store
 from app.firing import already_fired, fire_event
@@ -542,6 +542,11 @@ async def ingest_event(session: AsyncSession, payload: dict, number: WaNumber) -
                 )
 
             result["rules"].extend(await _apply_rules(session, cfg, contact, text, direction, rules))
+            # follow-up: cliente respondeu cancela o programado; frase de "me chama
+            # depois" programa a sequencia e leva o lead pra coluna Follow-up
+            fu = await followup.on_message(session, contact, number.overrides, text, direction, wamid, stamp)
+            if fu:
+                result.setdefault("followup", []).append({"contact_id": contact.id, "status": fu})
         result["ad_ids"] = sorted(ad_ids)
     else:
         result["ignored"] = f"evento {event or 'sem nome'} não usado no rastreio"

@@ -25,6 +25,7 @@ from app import funnel as funnel_service
 from app import journey as journey_service
 from app import crm as crm_service
 from app import crm_search, reports
+from app import followup as followup_service
 from app.attendance import TZ as attendance_tz
 from app.firing import close_events_config, fire_on_close, fire_on_quote
 from app.services import rules as rules_engine
@@ -33,7 +34,7 @@ from app import numbers as numbers_service
 from app import settings_store
 from app.db import get_session
 from app.evolution_ingest import ad_referral, apply_ad_attribution, is_from_me
-from app.models import CONTACT_STAGES, AdCampaign, Contact, Conversion, Message, WaNumber, WebhookLog
+from app.models import CONTACT_STAGES, AdCampaign, Contact, Conversion, FollowupTask, Message, WaNumber, WebhookLog
 from app.services import evolution, meta_ads
 
 log = logging.getLogger(__name__)
@@ -242,6 +243,87 @@ async def save_custom_events(number_id: int, payload: CustomEventsIn, session: A
     number.overrides = {**(number.overrides or {}), "custom_events": cleaned}
     await session.commit()
     return {"events": cleaned}
+
+
+class FollowupStepIn(BaseModel):
+    delay: int
+    unit: str = "days"
+    text: str
+
+
+class FollowupIn(BaseModel):
+    enabled: bool = False
+    keywords: list[str] = []
+    direction: str = "customer"
+    steps: list[FollowupStepIn] = []
+    window_start: str = "08:00"
+    window_end: str = "20:00"
+    weekdays_only: bool = False
+
+
+@router.get("/numbers/{number_id}/followup")
+async def get_followup(number_id: int, session: AsyncSession = Depends(get_session)):
+    """Follow-up programado da linha: frases que o iniciam e a sequência de mensagens."""
+    number = await _require_number(session, number_id)
+    return {**followup_service.config(number.overrides), "channel": number.channel}
+
+
+@router.put("/numbers/{number_id}/followup")
+async def save_followup(number_id: int, payload: FollowupIn, session: AsyncSession = Depends(get_session)):
+    number = await _require_number(session, number_id)
+    try:
+        cleaned = followup_service.clean_config(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    number.overrides = {**(number.overrides or {}), "followup": cleaned}
+    await session.commit()
+    return {**cleaned, "channel": number.channel}
+
+
+async def _followup_out(session: AsyncSession, contact: Contact) -> dict:
+    tasks = (
+        await session.execute(
+            select(FollowupTask).where(FollowupTask.contact_id == contact.id)
+            .order_by(FollowupTask.id.desc()).limit(20)
+        )
+    ).scalars().all()
+    tasks = sorted(tasks, key=lambda t: t.id)
+    return {"active": any(t.status == "pending" for t in tasks), "stage": contact.stage,
+            "tasks": [followup_service.serialize(t) for t in tasks]}
+
+
+@router.get("/contacts/{contact_id}/followup")
+async def contact_followup(contact_id: int, session: AsyncSession = Depends(get_session)):
+    contact = await session.get(Contact, contact_id)
+    access.ensure_contact(contact)
+    return await _followup_out(session, contact)
+
+
+@router.post("/contacts/{contact_id}/followup")
+async def start_contact_followup(contact_id: int, session: AsyncSession = Depends(get_session)):
+    """Inicia à mão a sequência de follow-up da linha para este lead."""
+    contact = await session.get(Contact, contact_id)
+    access.ensure_contact(contact)
+    number = await session.get(WaNumber, contact.wa_number_id) if contact.wa_number_id else None
+    if number is None:
+        raise HTTPException(status_code=400, detail="Conversa sem linha.")
+    cfg = followup_service.config(number.overrides)
+    if not cfg["steps"]:
+        raise HTTPException(status_code=400, detail="Configure as mensagens de follow-up da linha em Rastreamento.")
+    if contact.stage in ("fechado", "perdido"):
+        raise HTTPException(status_code=400, detail="Lead fechado ou perdido não entra em follow-up.")
+    await followup_service.start(session, contact, cfg, "manual")
+    await session.commit()
+    return await _followup_out(session, contact)
+
+
+@router.delete("/contacts/{contact_id}/followup")
+async def cancel_contact_followup(contact_id: int, session: AsyncSession = Depends(get_session)):
+    contact = await session.get(Contact, contact_id)
+    access.ensure_contact(contact)
+    await followup_service.cancel(session, contact.id, "cancelado à mão")
+    await session.commit()
+    return await _followup_out(session, contact)
 
 
 class CloseEventsIn(BaseModel):

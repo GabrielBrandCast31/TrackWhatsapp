@@ -158,11 +158,15 @@ async def on_startup() -> None:
     app.state.auto_sync = asyncio.create_task(auto_sync.watch())
     # relatorio diario e alerta de linha caida no WhatsApp do super admin
     app.state.super_report = asyncio.create_task(superadmin.watch())
+    # mensagens de follow-up programadas (app.followup)
+    from app import followup
+
+    app.state.followup = asyncio.create_task(followup.watch())
 
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
-    for name in ("state_watcher", "auto_sync", "super_report"):
+    for name in ("state_watcher", "auto_sync", "super_report", "followup"):
         task = getattr(app.state, name, None)
         if task is not None:
             task.cancel()
