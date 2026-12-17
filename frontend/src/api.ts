@@ -626,6 +626,8 @@ export type CrmContact = {
   conversion_value?: number
   /** valor do orçamento/proposta enviado */
   quote_value?: number | null
+  /** próxima mensagem de retorno/follow-up programada */
+  next_followup?: { kind: FollowupKind; due_at: string } | null
   /** só na resposta da mudança de etapa: eventos que saíram sozinhos (fechamento) */
   auto_events?: { event_name: string; value: number | null; ok: boolean }[]
   note: string | null
@@ -834,25 +836,37 @@ export type CrmActivity = {
 /** Evento personalizado da linha (aba Rastreamento) — aparece no “Escolher evento” do CRM. */
 export type LineCustomEvent = { name: string; label: string; value: number | null }
 
-/** Follow-up programado da linha (aba Rastreamento). */
+/** Follow-up da linha (aba Rastreamento): retorno combinado + quem parou de responder. */
 export type FollowupStep = { delay: number; unit: 'hours' | 'days'; text: string }
+export type FollowupKind = 'retorno' | 'sem_resposta'
 export type FollowupConfig = {
-  enabled: boolean
-  keywords: string[]
-  direction: 'customer' | 'attendant' | 'any'
-  steps: FollowupStep[]
   window_start: string
   window_end: string
   weekdays_only: boolean
+  retorno: {
+    enabled: boolean
+    keywords: string[]
+    direction: 'customer' | 'attendant' | 'any'
+    move_stage: boolean
+    steps: FollowupStep[]
+  }
+  sem_resposta: {
+    enabled: boolean
+    stages: CrmStage[]
+    move_stage: boolean
+    since?: string | null
+    steps: FollowupStep[]
+  }
   channel?: string
 }
 export type FollowupTaskOut = {
   id: number
+  kind: FollowupKind
   step: number
   text: string
   due_at: string
   status: 'pending' | 'sent' | 'canceled' | 'error'
-  source: 'keyword' | 'manual'
+  source: 'keyword' | 'manual' | 'silence'
   reason: string | null
   sent_at: string | null
 }
@@ -873,8 +887,17 @@ export const crmApi = {
   saveFollowupConfig: (numberId: number, body: FollowupConfig) =>
     request<FollowupConfig>(`/api/crm/numbers/${numberId}/followup`, { method: 'PUT', body: JSON.stringify(body) }),
   contactFollowup: (contactId: number) => request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`),
-  startFollowup: (contactId: number) =>
-    request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`, { method: 'POST' }),
+  startFollowup: (contactId: number, kind: FollowupKind = 'sem_resposta') =>
+    request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`, {
+      method: 'POST',
+      body: JSON.stringify({ kind }),
+    }),
+  /** due_at: "AAAA-MM-DDTHH:MM" no horário de Brasília */
+  scheduleRetorno: (contactId: number, due_at: string, text: string) =>
+    request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup/retorno`, {
+      method: 'POST',
+      body: JSON.stringify({ due_at, text }),
+    }),
   cancelFollowup: (contactId: number) =>
     request<ContactFollowup>(`/api/crm/contacts/${contactId}/followup`, { method: 'DELETE' }),
   closeEvents: (numberId: number) => request<CloseEventsConfig>(`/api/crm/numbers/${numberId}/close-events`),

@@ -10,7 +10,7 @@ MESMOS endpoints: o que muda e a ordenacao e o que cada uma pede de detalhe.
 """
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as dtime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -49,6 +49,7 @@ def serialize(
     campaign: AdCampaign | None = None,
     cfg: dict | None = None,
     conversion_value: float = 0.0,
+    next_followup: dict | None = None,
 ) -> dict:
     return {
         "id": contact.id,
@@ -74,6 +75,8 @@ def serialize(
         # soma do valor das conversoes disparadas (sem as de teste): o kanban mostra
         # no card e soma na coluna
         "conversion_value": round(conversion_value or 0.0, 2),
+        # proxima mensagem de retorno/follow-up programada (o card do kanban mostra)
+        "next_followup": next_followup,
         "note": contact.note,
         "origin": contact.origin,
         "unread_count": contact.unread_count or 0,
@@ -148,12 +151,14 @@ async def _serialize_many(session: AsyncSession, rows, counts: dict | None = Non
     rows = list(rows)
     known = await campaigns_service.campaigns_for(session, (c.source_id for c in rows))
     values = await _conversion_values(session, [c.id for c in rows])
+    upcoming = await followup_service.next_pending(session, [c.id for c in rows])
     cache = _CfgCache(session)
     out = []
     pending: dict[int | None, set[str]] = {}
     for c in rows:
         cfg = await cache.get(c.wa_number_id)
-        out.append(serialize(c, counts.get(c.id, 0), known.get(c.source_id or ""), cfg, values.get(c.id, 0.0)))
+        out.append(serialize(c, counts.get(c.id, 0), known.get(c.source_id or ""), cfg, values.get(c.id, 0.0),
+                             upcoming.get(c.id)))
         if c.source_id and c.source_id not in known:
             pending.setdefault(c.wa_number_id, set()).add(c.source_id)
     for number_id, ad_ids in pending.items():
@@ -251,19 +256,32 @@ class FollowupStepIn(BaseModel):
     text: str
 
 
-class FollowupIn(BaseModel):
+class RetornoIn(BaseModel):
     enabled: bool = False
     keywords: list[str] = []
     direction: str = "customer"
+    move_stage: bool = True
     steps: list[FollowupStepIn] = []
+
+
+class SilenceIn(BaseModel):
+    enabled: bool = False
+    stages: list[str] = []
+    move_stage: bool = True
+    steps: list[FollowupStepIn] = []
+
+
+class FollowupIn(BaseModel):
     window_start: str = "08:00"
     window_end: str = "20:00"
     weekdays_only: bool = False
+    retorno: RetornoIn = RetornoIn()
+    sem_resposta: SilenceIn = SilenceIn()
 
 
 @router.get("/numbers/{number_id}/followup")
 async def get_followup(number_id: int, session: AsyncSession = Depends(get_session)):
-    """Follow-up programado da linha: frases que o iniciam e a sequência de mensagens."""
+    """Follow-up da linha: retorno combinado e follow-up de quem parou de responder."""
     number = await _require_number(session, number_id)
     return {**followup_service.config(number.overrides), "channel": number.channel}
 
@@ -272,7 +290,7 @@ async def get_followup(number_id: int, session: AsyncSession = Depends(get_sessi
 async def save_followup(number_id: int, payload: FollowupIn, session: AsyncSession = Depends(get_session)):
     number = await _require_number(session, number_id)
     try:
-        cleaned = followup_service.clean_config(payload.model_dump())
+        cleaned = followup_service.clean_config(payload.model_dump(), followup_service.config(number.overrides))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     number.overrides = {**(number.overrides or {}), "followup": cleaned}
@@ -292,6 +310,17 @@ async def _followup_out(session: AsyncSession, contact: Contact) -> dict:
             "tasks": [followup_service.serialize(t) for t in tasks]}
 
 
+async def _followup_target(session: AsyncSession, contact_id: int) -> tuple[Contact, dict]:
+    contact = await session.get(Contact, contact_id)
+    access.ensure_contact(contact)
+    number = await session.get(WaNumber, contact.wa_number_id) if contact.wa_number_id else None
+    if number is None:
+        raise HTTPException(status_code=400, detail="Conversa sem linha.")
+    if contact.stage in ("fechado", "perdido"):
+        raise HTTPException(status_code=400, detail="Lead fechado ou perdido não entra em follow-up.")
+    return contact, followup_service.config(number.overrides)
+
+
 @router.get("/contacts/{contact_id}/followup")
 async def contact_followup(contact_id: int, session: AsyncSession = Depends(get_session)):
     contact = await session.get(Contact, contact_id)
@@ -299,20 +328,47 @@ async def contact_followup(contact_id: int, session: AsyncSession = Depends(get_
     return await _followup_out(session, contact)
 
 
+class FollowupStartIn(BaseModel):
+    kind: str = "sem_resposta"
+
+
 @router.post("/contacts/{contact_id}/followup")
-async def start_contact_followup(contact_id: int, session: AsyncSession = Depends(get_session)):
-    """Inicia à mão a sequência de follow-up da linha para este lead."""
-    contact = await session.get(Contact, contact_id)
-    access.ensure_contact(contact)
-    number = await session.get(WaNumber, contact.wa_number_id) if contact.wa_number_id else None
-    if number is None:
-        raise HTTPException(status_code=400, detail="Conversa sem linha.")
-    cfg = followup_service.config(number.overrides)
-    if not cfg["steps"]:
-        raise HTTPException(status_code=400, detail="Configure as mensagens de follow-up da linha em Rastreamento.")
-    if contact.stage in ("fechado", "perdido"):
-        raise HTTPException(status_code=400, detail="Lead fechado ou perdido não entra em follow-up.")
-    await followup_service.start(session, contact, cfg, "manual")
+async def start_contact_followup(
+    contact_id: int, payload: FollowupStartIn | None = None, session: AsyncSession = Depends(get_session)
+):
+    """Inicia à mão a sequência configurada da linha (follow-up ou retorno) para este lead."""
+    kind = (payload.kind if payload else None) or "sem_resposta"
+    if kind not in followup_service.KINDS:
+        raise HTTPException(status_code=400, detail="Tipo de follow-up inválido.")
+    contact, cfg = await _followup_target(session, contact_id)
+    if not cfg[kind]["steps"]:
+        raise HTTPException(status_code=400, detail="Configure as mensagens da linha em Rastreamento.")
+    await followup_service.start(session, contact, cfg, kind, "manual")
+    await session.commit()
+    return await _followup_out(session, contact)
+
+
+class RetornoScheduleIn(BaseModel):
+    due_at: datetime
+    text: str
+
+
+@router.post("/contacts/{contact_id}/followup/retorno")
+async def schedule_contact_retorno(
+    contact_id: int, payload: RetornoScheduleIn, session: AsyncSession = Depends(get_session)
+):
+    """Agenda o retorno combinado com o cliente: uma mensagem, na data e hora escolhidas."""
+    contact, cfg = await _followup_target(session, contact_id)
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Escreva a mensagem do retorno.")
+    due = payload.due_at if payload.due_at.tzinfo else payload.due_at.replace(tzinfo=followup_service.TZ)
+    now = datetime.now(timezone.utc)
+    if due < now - timedelta(minutes=5):
+        raise HTTPException(status_code=400, detail="Escolha uma data e hora no futuro.")
+    if due > now + timedelta(days=365):
+        raise HTTPException(status_code=400, detail="No máximo 1 ano para frente.")
+    await followup_service.schedule_retorno(session, contact, cfg, due, text[:1000], now)
     await session.commit()
     return await _followup_out(session, contact)
 
@@ -722,7 +778,8 @@ async def get_contact(
     from app.routers.conversions import serialize_conversion
 
     return {
-        **serialize(contact, len(convs), campaign, cfg),
+        **serialize(contact, len(convs), campaign, cfg,
+                    next_followup=(await followup_service.next_pending(session, [contact.id])).get(contact.id)),
         "messages": [
             {
                 "id": m.id,

@@ -13,6 +13,7 @@ import {
   type CrmPipeline,
   type CrmStage,
   type ContactFollowup,
+  type FollowupKind,
   type FollowupTaskOut,
   type LeadSource,
   type RuleCatalog,
@@ -363,13 +364,26 @@ const FU_STATUS: Record<FollowupTaskOut['status'], { text: string; tone: 'neutra
   error: { text: 'não enviada', tone: 'bad' },
 }
 
-/** Follow-up do lead: o que está programado e o que já saiu; iniciar e cancelar à mão. */
+const FU_KIND: Record<FollowupKind, string> = { retorno: 'Retorno', sem_resposta: 'Follow-up' }
+
+/** "AAAA-MM-DDTHH:MM" (campo datetime-local) de daqui a `days` dias, às 10:00. */
+function defaultRetornoAt(days = 7): string {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  d.setHours(10, 0, 0, 0)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** Follow-up do lead: o que está programado e o que já saiu; agendar retorno, iniciar e cancelar à mão. */
 function ContactFollowupBox({ detail, onChanged }: { detail: CrmContact; onChanged: () => Promise<void> }) {
   const [data, setData] = useState<ContactFollowup | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [form, setForm] = useState<{ at: string; text: string } | null>(null)
 
   useEffect(() => {
+    setForm(null)
     crmApi
       .contactFollowup(detail.id)
       .then(setData)
@@ -381,6 +395,7 @@ function ContactFollowupBox({ detail, onChanged }: { detail: CrmContact; onChang
     setErr(null)
     try {
       setData(await fn())
+      setForm(null)
       await onChanged()
     } catch (e) {
       setErr((e as Error).message)
@@ -389,21 +404,38 @@ function ContactFollowupBox({ detail, onChanged }: { detail: CrmContact; onChang
     }
   }
 
+  const openForm = async () => {
+    let text = 'Oi {nome}, tudo bem? Como combinamos, estou retomando nossa conversa. Posso te ajudar?'
+    if (detail.wa_number_id) {
+      try {
+        const cfg = await crmApi.followupConfig(detail.wa_number_id)
+        text = cfg.retorno.steps[0]?.text || text
+      } catch {
+        /* fica o texto padrão */
+      }
+    }
+    setForm({ at: defaultRetornoAt(), text })
+  }
+
   if (!data) return err ? <p className="text-xs text-red-300">{err}</p> : null
   // mostra a sequência mais recente (as anteriores canceladas ficam de fora)
   const recent = data.tasks.slice(-5)
+  const closed = detail.stage === 'fechado' || detail.stage === 'perdido'
   const fmt = (iso: string) =>
     new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   return (
     <div className="space-y-2.5">
       {recent.length === 0 ? (
-        <p className="text-xs text-ink-500">Nenhum follow-up programado para este lead.</p>
+        <p className="text-xs text-ink-500">Nenhum retorno ou follow-up programado para este lead.</p>
       ) : (
         <ul className="space-y-1.5">
           {recent.map((t) => (
             <li key={t.id} className="rounded-lg border border-ink-800 bg-ink-950/60 px-3 py-2">
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="font-semibold text-ink-200">{t.step}ª</span>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-semibold text-ink-200">
+                  {FU_KIND[t.kind]}
+                  {t.kind === 'sem_resposta' || t.step > 1 ? ` · ${t.step}ª` : ''}
+                </span>
                 <span className="font-mono text-ink-400">{fmt(t.sent_at ?? t.due_at)}</span>
                 <Badge tone={FU_STATUS[t.status].tone}>{FU_STATUS[t.status].text}</Badge>
               </div>
@@ -413,18 +445,44 @@ function ContactFollowupBox({ detail, onChanged }: { detail: CrmContact; onChang
           ))}
         </ul>
       )}
-      <div className="flex gap-2">
-        {data.active ? (
-          <Button size="sm" disabled={busy} onClick={() => void act(() => crmApi.cancelFollowup(detail.id))}>
-            Cancelar follow-up
+      {form && (
+        <div className="space-y-2 rounded-xl border border-ink-700 bg-ink-950/60 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Agendar retorno</p>
+          <Input type="datetime-local" value={form.at} onChange={(e) => setForm({ ...form, at: e.target.value })} />
+          <Textarea rows={3} maxLength={1000} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />
+          <p className="text-[11px] text-ink-500">
+            <code className="font-mono">{'{nome}'}</code> vira o primeiro nome. Sai pelo WhatsApp da linha na data e hora
+            escolhidas (horário de Brasília).
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy || !form.at || !form.text.trim()}
+              onClick={() => void act(() => crmApi.scheduleRetorno(detail.id, form.at, form.text))}
+            >
+              Agendar
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => setForm(null)}>
+              Fechar
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {!form && (
+          <Button size="sm" disabled={busy || closed} onClick={() => void openForm()}>
+            Agendar retorno
           </Button>
-        ) : (
-          <Button
-            size="sm"
-            disabled={busy || detail.stage === 'fechado' || detail.stage === 'perdido'}
-            onClick={() => void act(() => crmApi.startFollowup(detail.id))}
-          >
+        )}
+        {!data.active && (
+          <Button size="sm" disabled={busy || closed} onClick={() => void act(() => crmApi.startFollowup(detail.id))}>
             Iniciar follow-up
+          </Button>
+        )}
+        {data.active && (
+          <Button size="sm" disabled={busy} onClick={() => void act(() => crmApi.cancelFollowup(detail.id))}>
+            Cancelar programados
           </Button>
         )}
       </div>
@@ -1575,6 +1633,19 @@ function Kanban({
                     <div className="flex min-w-0 flex-wrap items-center gap-1">
                       <ObjectiveChip source={c.source} />
                       {c.conversions > 0 && <Badge tone="info">{c.conversions} conv.</Badge>}
+                      {c.next_followup && (
+                        <span title={`${FU_KIND[c.next_followup.kind]} programado`}>
+                          <Badge tone="warn">
+                            {c.next_followup.kind === 'retorno' ? '↩ retorno' : '⏱ follow-up'}{' '}
+                            {new Date(c.next_followup.due_at).toLocaleString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </Badge>
+                        </span>
+                      )}
                       {c.source.channel !== 'simulado' && <OriginBadge origin={c.origin} />}
                     </div>
                     <span className="shrink-0 font-mono text-[10px] text-ink-500">
