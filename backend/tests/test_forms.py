@@ -184,6 +184,9 @@ async def main():
         out = r.json()
         check("envio aceito", r.status_code == 200 and out["ok"], r.text)
         check("redireciona pro WhatsApp com o tl", out["redirect_url"].startswith("https://wa.me/5531999990000") and "tl%3D" in out["redirect_url"], out["redirect_url"])
+        from urllib.parse import parse_qs, urlparse
+        txt = parse_qs(urlparse(out["redirect_url"]).query)["text"][0]
+        check("sem a opção: mensagem pronta sem as respostas", "Quando?" not in txt, txt)
         await asyncio.sleep(0.2)
 
         async with SessionLocal() as s:
@@ -236,6 +239,17 @@ async def main():
         cs = r.json()
         check("cópia na mesma linha leva tudo", cs["form"]["title"].endswith("(cópia)") and cs["form"]["capi_token__set"]
               and cs["form"]["whatsapp_notify"] == "31977776666" and cs["reset"] == [], cs)
+
+        print("respostas na mensagem pronta do WhatsApp")
+        r = await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"settings": {**f["settings"], "whatsapp_include_answers": True}})
+        check("liga 'respostas na mensagem'", r.status_code == 200 and r.json()["settings"]["whatsapp_include_answers"] is True, r.text)
+        r = await sub({"nome": "Maria", "zap": "(31) 98888-7777", "quando": "Já", "mail": "maria@x.com"}, consent=True, tl=TL,
+                      sid="visita-maria-1")
+        txt = parse_qs(urlparse(r.json()["redirect_url"]).query)["text"][0]
+        check("com a opção: respostas vão na mensagem, tl no fim",
+              txt.startswith(f["settings"]["whatsapp_message"]) and "*Seu nome:* Maria" in txt and "*Quando?:* Já" in txt
+              and txt.rstrip().endswith(f"tl={TL}"), txt)
+        await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"settings": {**f["settings"], "whatsapp_include_answers": False}})
 
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)

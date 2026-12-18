@@ -84,6 +84,8 @@ DEFAULT_SETTINGS = {
     "whatsapp_redirect": False,
     "whatsapp_phone": "",        # vazio = o numero da propria linha
     "whatsapp_message": "Olá! Acabei de preencher o formulário e quero falar com vocês.",
+    # junta as respostas do formulario na mensagem pronta do WhatsApp
+    "whatsapp_include_answers": False,
     # primeiro atendimento: a linha manda sozinha uma mensagem pro lead logo
     # depois do envio — com ou sem redirecionamento (ver send_first_contact)
     "first_contact_enabled": False,
@@ -645,6 +647,8 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
         target = settings["whatsapp_phone"] or line_phone(number)
         if target:
             msg = settings["whatsapp_message"]
+            if settings["whatsapp_include_answers"]:
+                msg = with_answers(msg, clean, labels)
             if tl:
                 msg = f"{msg}\n\ntl={tl}"
             whatsapp = f"https://wa.me/{target}?text={quote(msg)}"
@@ -656,6 +660,25 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
         "redirect_delay": qcfg["unqualified_redirect_delay"] if blocked else settings["redirect_delay"],
         "qualified_event": qualified_event,
     }
+
+
+ANSWERS_MAX_CHARS = 1500
+
+
+def with_answers(message: str, clean: dict, labels: dict) -> str:
+    """Mensagem pronta do WhatsApp + as respostas do lead ("*Pergunta:* resposta")."""
+    lines = []
+    for k, v in clean.items():
+        if not v:
+            continue
+        value = ", ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+        lines.append(f"*{labels.get(k) or k}:* {value.strip()}")
+    block = "\n".join(lines)
+    if len(block) > ANSWERS_MAX_CHARS:
+        block = block[: ANSWERS_MAX_CHARS - 1].rstrip() + "…"
+    if not block:
+        return message
+    return f"{message}\n\n{block}" if message.strip() else block
 
 
 def whatsapp_blocked(qcfg: dict, qualified: bool | None, verdict: dict | None = None) -> bool:

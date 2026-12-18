@@ -53,6 +53,8 @@ export interface LeadFormSettings {
   whatsapp_redirect: boolean
   whatsapp_phone: string
   whatsapp_message: string
+  /** junta as respostas do formulário na mensagem pronta do WhatsApp */
+  whatsapp_include_answers: boolean
   /** primeiro atendimento: a linha manda uma mensagem pro lead depois do envio */
   first_contact_enabled: boolean
   /** {nome}, {nome_completo} e {formulario}; vazio = mensagem padrão */

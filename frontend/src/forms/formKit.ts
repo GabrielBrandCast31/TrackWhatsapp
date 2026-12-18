@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: LeadFormSettings = {
   meta_test_event_code: "",
   whatsapp_redirect: false, whatsapp_phone: "",
   whatsapp_message: "Olá! Acabei de preencher o formulário e quero falar com vocês.",
+  whatsapp_include_answers: false,
   first_contact_enabled: false, first_contact_message: "", first_contact_delay: 30,
   first_contact_audience: "all",
   track_journey: true,

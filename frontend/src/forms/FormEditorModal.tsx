@@ -580,6 +580,22 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
                 <textarea className={`${INPUT} min-h-[60px] resize-y`} value={d.settings.whatsapp_message}
                   onChange={(e) => setCfg({ whatsapp_message: e.target.value })} />
               </Field>
+              <SettingRow label="Levar as respostas do formulário na mensagem"
+                hint="A mensagem pronta já vai com o que o lead preencheu, uma resposta por linha — o atendente vê tudo na primeira mensagem da conversa."
+                help="Desligado, vai só a mensagem pronta acima.">
+                <Toggle checked={d.settings.whatsapp_include_answers}
+                  onChange={(v) => setCfg({ whatsapp_include_answers: v })} />
+              </SettingRow>
+              {d.settings.whatsapp_include_answers && (
+                <pre className="whitespace-pre-wrap rounded-xl border border-ink-800 bg-ink-950/50 px-4 py-3 font-sans text-xs leading-relaxed text-ink-300">
+                  {[
+                    d.settings.whatsapp_message,
+                    "",
+                    ...fields.slice(0, 4).map((f) => `*${f.label || "Pergunta"}:* …`),
+                    ...(fields.length > 4 ? ["…"] : []),
+                  ].join("\n")}
+                </pre>
+              )}
             </>
           )}
           <Field label="Redirecionar para (opcional)"
