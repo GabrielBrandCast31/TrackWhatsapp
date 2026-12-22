@@ -158,6 +158,8 @@ async def _known_for_line(session: AsyncSession, number_id: int | None, ad_ids: 
 
 async def forget_line(session: AsyncSession, number_id: int) -> None:
     """Linha excluida: solta os anuncios que ela resolveu (o id pode ser reaproveitado)."""
+    for key in [k for k in _failed if k[0] == number_id]:
+        _failed.pop(key, None)
     await session.execute(
         update(AdCampaign).where(AdCampaign.resolved_number_id == number_id).values(resolved_number_id=None)
     )
@@ -187,6 +189,8 @@ def _schedule(cfg: dict, number_id: int, ad_ids: list[str]) -> None:
                     continue
                 try:
                     async with SessionLocal() as session:
+                        if await session.get(WaNumber, number_id) is None:
+                            return  # linha excluida no meio da busca: nao carimba id que pode ser reaproveitado
                         row = await session.get(AdCampaign, ad_id)
                         if row is None:
                             row = AdCampaign(ad_id=ad_id)
