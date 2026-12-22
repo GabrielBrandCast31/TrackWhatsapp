@@ -570,6 +570,10 @@ async def delete_instance(
     for rule in rules:
         await session.delete(rule)  # regra e da linha: sem a linha, nao ha o que casar
 
+    # nome de anuncio resolvido pelo token desta linha nao passa pra um id reciclado
+    from app import form_source
+
+    await form_source.forget_line(session, number.id)
     was_default = number.is_default
     await session.delete(number)
     await session.commit()

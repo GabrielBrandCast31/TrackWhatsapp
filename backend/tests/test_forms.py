@@ -278,6 +278,16 @@ async def main():
         caio = next(x for x in lst if x["answers"].get("nome") == "Caio")["source"]
         check("id de anúncio de outro cliente na URL: não mostra o nome dele",
               caio["ad"] == "999999999999" and "Segredo" not in str(caio) and caio["pending"], caio)
+        from app import form_source, settings_store
+        from app.services import meta_ads
+        pedidos = []
+        real_schedule, form_source._schedule = form_source._schedule, lambda cfg, nid, ids: pedidos.append((meta_ads.ads_token(cfg), ids))
+        async with SessionLocal() as s:
+            await settings_store.save(s, {"meta_ads_token": "TOKEN-GLOBAL-DA-AGENCIA"})
+        await http.get(f"/api/forms/{f['id']}/responses", headers=nic)
+        check("busca o nome só com o token da própria linha, nunca o global",
+              pedidos and all(tok != "TOKEN-GLOBAL-DA-AGENCIA" for tok, _ in pedidos), pedidos)
+        form_source._schedule = real_schedule
 
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)

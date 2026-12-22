@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import campaigns as campaigns_service
@@ -135,24 +135,32 @@ async def sources_for(session: AsyncSession, form_number_id: int | None, rows: l
     if missing and form_number_id:
         number = await session.get(WaNumber, form_number_id)
         if number is not None:
+            # so o token da PROPRIA linha: o global da agencia le os anuncios de todos
+            # os clientes, e o nome sairia pra quem nao e dono do anuncio
+            own = number.overrides or {}
             cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
+            cfg = {**cfg, **{k: str(own.get(k) or "") for k in ("meta_ads_token", "meta_capi_token")}}
             _schedule(cfg, number.id, missing)
 
     return {rid: describe(p, known.get(ad_id_of(p) or ""), via) for rid, (p, via) in params_by.items()}
 
 
 async def _known_for_line(session: AsyncSession, number_id: int | None, ad_ids: set[str]) -> dict[str, AdCampaign]:
-    """Nome de anuncio so do que e desta linha: resolvido com o token dela, ou que
-    chegou de verdade num lead dela pelo WhatsApp. O id na URL e publico — sem isso,
-    qualquer um colaria o id do anuncio de outro cliente e leria o nome."""
+    """Nome de anuncio so do que o token DA PROPRIA LINHA conseguiu ler no Meta. O id na
+    URL e publico — sem isso, qualquer um colaria o id do anuncio de outro cliente e
+    leria o nome."""
     if not ad_ids or not number_id:
         return {}
     cached = await campaigns_service.campaigns_for(session, ad_ids)
-    seen = set((await session.execute(
-        select(Contact.source_id).where(Contact.wa_number_id == number_id, Contact.source_id.in_(ad_ids)).distinct()
-    )).scalars().all())
     return {a: row for a, row in cached.items()
-            if row.status in ("resolved", "manual") and (row.resolved_number_id == number_id or a in seen)}
+            if row.status in ("resolved", "manual") and row.resolved_number_id == number_id}
+
+
+async def forget_line(session: AsyncSession, number_id: int) -> None:
+    """Linha excluida: solta os anuncios que ela resolveu (o id pode ser reaproveitado)."""
+    await session.execute(
+        update(AdCampaign).where(AdCampaign.resolved_number_id == number_id).values(resolved_number_id=None)
+    )
 
 
 def _schedule(cfg: dict, number_id: int, ad_ids: list[str]) -> None:

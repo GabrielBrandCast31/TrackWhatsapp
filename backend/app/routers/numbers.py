@@ -307,6 +307,10 @@ async def delete_number(
                 row.wa_number_id = None
     await session.flush()
 
+    # nome de anuncio resolvido pelo token desta linha nao passa pra um id reciclado
+    from app import form_source
+
+    await form_source.forget_line(session, number.id)
     was_default = number.is_default
     await session.delete(number)
     await session.commit()
