@@ -251,6 +251,26 @@ async def main():
               and txt.rstrip().endswith(f"tl={TL}"), txt)
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"settings": {**f["settings"], "whatsapp_include_answers": False}})
 
+        print("origem das respostas")
+        r = await sub({"nome": "Ana", "zap": "(31) 97777-1111", "quando": "Já"}, consent=True,
+                      url=f"https://t/f/{slug}?tm_source=ig&utm_medium=paid_social&utm_campaign=%5BLEAD%5D+NOV&utm_content=AD+3&utm_term=ADSET+2&fbclid=Iw")
+        r = await sub({"nome": "Bia", "zap": "(31) 97777-2222", "quando": "Já"}, consent=True,
+                      url=f"https://t/f/{slug}?utm_source=fb&utm_medium=paid&utm_content=120248875897040210&utm_term=120248399630390210&utm_campaign=120248398889950210")
+        async with SessionLocal() as s:
+            from app.models import AdCampaign
+            s.add(AdCampaign(ad_id="120248875897040210", ad_name="Vídeo implante", adset_name="Público 30-55",
+                             campaign_name="[CONV] Implante", status="resolved"))
+            await s.commit()
+        lst = (await http.get(f"/api/forms/{f['id']}/responses", headers=nic)).json()
+        ana = next(x for x in lst if x["answers"].get("nome") == "Ana")["source"]
+        bia = next(x for x in lst if x["answers"].get("nome") == "Bia")["source"]
+        check("UTM com nomes: plataforma, campanha, conjunto e anúncio",
+              ana["platform"] == "Instagram" and ana["paid"] and ana["campaign"] == "[LEAD] NOV"
+              and ana["adset"] == "ADSET 2" and ana["ad"] == "AD 3", ana)
+        check("UTM com ids: nome do anúncio pelo cache de campanhas",
+              bia["platform"] == "Facebook" and bia["ad"] == "Vídeo implante" and bia["adset"] == "Público 30-55"
+              and bia["campaign"] == "[CONV] Implante" and bia["ad_id"] == "120248875897040210" and not bia["pending"], bia)
+
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)
 

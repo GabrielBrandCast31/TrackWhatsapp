@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Download, Inbox, Loader2, RotateCcw, Search, Trash2, X } from './icons';
 import {
   deleteFormPartial, listFormPartials, listFormResponses, resendToSheets, setResponseQualification,
-  type LeadForm, type LeadFormField, type LeadFormPartial, type LeadFormResponse,
+  type FormResponseSource, type LeadForm, type LeadFormField, type LeadFormPartial, type LeadFormResponse,
 } from './client';
 
 type Tab = "responses" | "partials";
@@ -20,12 +20,13 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
   const [qf, setQf] = useState<QFilter>("all");
   const [saving, setSaving] = useState<number | null>(null);
   const [qErr, setQErr] = useState("");
+  const [adFilter, setAdFilter] = useState("");
 
   async function resend(r: LeadFormResponse) {
     setSaving(r.id); setQErr("");
     try {
       const upd = await resendToSheets(form.id, r.id);
-      setRows((rs) => (rs || []).map((x) => (x.id === r.id ? upd : x)));
+      setRows((rs) => (rs || []).map((x) => (x.id === r.id ? { ...upd, source: x.source } : x)));
       if (upd.sheets_status !== "sent") setQErr(upd.sheets_error || "A planilha recusou a linha.");
     } catch (e) {
       setQErr(e instanceof Error ? e.message : "Não foi possível reenviar.");
@@ -36,7 +37,7 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
     setSaving(r.id); setQErr("");
     try {
       const upd = await setResponseQualification(form.id, r.id, value);
-      setRows((rs) => (rs || []).map((x) => (x.id === r.id ? upd : x)));
+      setRows((rs) => (rs || []).map((x) => (x.id === r.id ? { ...upd, source: x.source } : x)));
     } catch (e) {
       setQErr(e instanceof Error ? e.message : "Não foi possível salvar a classificação.");
     } finally { setSaving(null); }
@@ -60,9 +61,23 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
       list = (list as LeadFormResponse[]).filter((r) =>
         qf === "yes" ? r.qualified === true : qf === "no" ? r.qualified === false : r.qualified == null);
     }
+    if (tab === "responses" && adFilter) {
+      list = (list as LeadFormResponse[]).filter((r) => adKey(r.source) === adFilter);
+    }
     if (!t) return list;
     return list.filter((r) => Object.values(r.answers).join(" ").toLowerCase().includes(t));
-  }, [current, q, qf, tab]);
+  }, [current, q, qf, tab, adFilter]);
+  // anúncios que trouxeram respostas, do que mais trouxe pro que menos
+  const ads = useMemo(() => {
+    const m = new Map<string, { key: string; label: string; n: number }>();
+    for (const r of rows || []) {
+      const key = adKey(r.source);
+      const cur = m.get(key) ?? { key, label: adLabel(r.source), n: 0 };
+      cur.n += 1;
+      m.set(key, cur);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  }, [rows]);
   const qCount = useMemo(() => ({
     yes: (rows || []).filter((r) => r.qualified === true).length,
     no: (rows || []).filter((r) => r.qualified === false).length,
@@ -87,13 +102,14 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
   function exportCsv() {
     const cols = questions.map((f) => f.label);
     const cell = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = tab === "responses" ? ["Data", "Qualificado", ...cols] : ["Última atividade", "Parou em", ...cols];
+    const srcCols = ["Origem", "Campanha", "Conjunto", "Anúncio"];
+    const head = tab === "responses" ? ["Data", "Qualificado", ...srcCols, ...cols] : ["Última atividade", "Parou em", ...cols];
     const lines = [head.map(cell).join(";")];
     for (const r of filtered) {
       const when = tab === "responses" ? r.created_at : (r as LeadFormPartial).updated_at;
       lines.push([
         when ? new Date(when).toLocaleString("pt-BR") : "",
-        ...(tab === "partials" ? [stoppedAt(r as LeadFormPartial)] : [qualLabel((r as LeadFormResponse).qualified)]),
+        ...(tab === "partials" ? [stoppedAt(r as LeadFormPartial)] : [qualLabel((r as LeadFormResponse).qualified), ...sourceCells((r as LeadFormResponse).source)]),
         ...questions.map((f) => r.answers[f.id] || ""),
       ].map(cell).join(";"));
     }
@@ -159,6 +175,14 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
                 {l}<span className="ml-1 font-mono opacity-70">{n ?? 0}</span>
               </button>
             ))}
+            {ads.length > 1 && (
+              <select value={adFilter} onChange={(e) => setAdFilter(e.target.value)}
+                title="Filtrar pelo anúncio de onde o lead veio"
+                className="ml-auto max-w-[280px] truncate rounded-lg border border-ink-700 bg-ink-950 px-2 py-1 text-[11px] text-ink-200 outline-none focus:border-wa-500/70">
+                <option value="">Todos os anúncios</option>
+                {ads.map((a) => <option key={a.key} value={a.key}>{a.label} ({a.n})</option>)}
+              </select>
+            )}
             {qErr && <span className="ml-2 text-[11px] text-red-300">{qErr}</span>}
           </div>
         )}
@@ -226,6 +250,7 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
                   )}
                 </div>
               </div>
+              <SourceLine s={r.source} />
               <Answers form={form} answers={r.answers} />
             </div>
           ))}
@@ -301,4 +326,47 @@ function EventBadge({ r }: { r: LeadFormResponse }) {
   } as const;
   const [label, cls] = map[r.ql_event_status];
   return <span className={`rounded-md px-1.5 py-0.5 ${cls}`} title={r.ql_event_error || undefined}>{label}</span>;
+}
+
+/* --- origem do lead -------------------------------------------------------- */
+
+function adKey(s: FormResponseSource | null | undefined): string {
+  if (!s || (!s.ad && !s.campaign && !s.platform)) return "(sem origem)";
+  return s.ad_id || [s.campaign, s.adset, s.ad].map((x) => x || "").join(" › ") || s.platform || "(sem origem)";
+}
+
+function adLabel(s: FormResponseSource | null | undefined): string {
+  if (!s || (!s.ad && !s.campaign && !s.platform)) return "Sem origem (direto/orgânico)";
+  if (s.ad) return s.adset ? `${s.ad} · ${s.adset}` : s.ad;
+  return s.campaign || `${s.platform}${s.paid ? " (anúncio sem UTM)" : ""}`;
+}
+
+function sourceCells(s: FormResponseSource | null | undefined): string[] {
+  if (!s) return ["", "", "", ""];
+  return [[s.platform, s.paid ? "pago" : ""].filter(Boolean).join(" · "), s.campaign || "", s.adset || "", s.ad || ""];
+}
+
+/** "Instagram · pago — Campanha › Conjunto › Anúncio", com o caminho completo no título. */
+function SourceLine({ s }: { s: FormResponseSource | null | undefined }) {
+  const parts = s ? ([["Campanha", s.campaign], ["Conjunto", s.adset], ["Anúncio", s.ad]] as const).filter(([, v]) => v) : [];
+  if (!s || (!s.platform && !parts.length)) {
+    return <p className="mt-2 text-[11px] text-ink-500">Origem: direto / orgânico (sem UTM nem clique de anúncio)</p>;
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+      <span className={`rounded-md px-1.5 py-0.5 font-semibold ${s.paid ? "bg-sky-500/10 text-sky-300" : "bg-white/5 text-ink-300"}`}>
+        {s.platform || "Origem"}{s.paid ? " · anúncio" : ""}
+      </span>
+      {parts.map(([k, v]) => (
+        <span key={k} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-ink-800 px-1.5 py-0.5"
+          title={`${k}: ${v}`}>
+          <span className="text-ink-500">{k}</span>
+          <span className={`truncate ${k === "Anúncio" ? "font-semibold text-ink-100" : "text-ink-300"}`}>{v}</span>
+        </span>
+      ))}
+      {s.paid && !parts.length && <span className="text-ink-500">sem UTM — não dá para saber o anúncio</span>}
+      {s.pending && <span className="text-amber-300/80" title="O link trouxe só os ids do Meta. O nome aparece quando a linha tem token de anúncios (Rastreamento).">nome pendente</span>}
+      {s.via === "jornada" && <span className="text-ink-500">· pela jornada do site</span>}
+    </div>
+  );
 }

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import access, form_ai, form_text, forms, journey, phones, settings_store
+from app import access, form_ai, form_source, form_text, forms, journey, phones, settings_store
 from app import numbers as numbers_service
 from app import qualification as ql
 from app import sheets
@@ -289,7 +289,9 @@ async def responses(form_id: int, limit: int = Query(default=300, le=2000), sess
             select(FormResponse).where(FormResponse.form_id == form.id).order_by(desc(FormResponse.id)).limit(limit)
         )
     ).scalars().all()
-    return [forms.serialize_response(r) for r in rows]
+    # de onde veio cada lead: plataforma, campanha, conjunto e anuncio
+    sources = await form_source.sources_for(session, form.wa_number_id, list(rows))
+    return [{**forms.serialize_response(r), "source": sources.get(r.id)} for r in rows]
 
 
 @router.post("/{form_id}/responses/{response_id}/sheets")

@@ -177,6 +177,20 @@ export interface LeadFormResponse {
   /** linha na planilha do Google Sheets */
   sheets_status: 'sent' | 'failed' | null
   sheets_error: string | null
+  /** de onde veio (UTMs da visita ou jornada do lead); só na lista de respostas */
+  source?: FormResponseSource | null
+}
+
+export interface FormResponseSource {
+  platform: string | null
+  paid: boolean
+  campaign: string | null
+  adset: string | null
+  ad: string | null
+  ad_id: string | null
+  /** ainda só o id do Meta (nome não resolvido) */
+  pending: boolean
+  via: 'url' | 'jornada' | null
 }
 
 /** Preenchimento abandonado: respostas até onde a pessoa chegou. */
