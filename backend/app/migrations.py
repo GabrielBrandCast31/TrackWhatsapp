@@ -63,6 +63,7 @@ _COLUMNS: dict[str, dict[str, str]] = {
     # ponteiro da mensagem pro POST de webhook que a trouxe (ver o payload cru)
     "messages": {"webhook_log_id": "INTEGER"},
     # follow-up: retorno combinado x follow-up de quem parou de responder
+    "ad_campaigns": {"resolved_number_id": "INTEGER"},
     "followup_tasks": {"kind": "VARCHAR(16)", "expect_stage": "VARCHAR(16)"},
     "prospects": {"wa_number_id": "INTEGER"},
     "prospect_searches": {"wa_number_id": "INTEGER"},

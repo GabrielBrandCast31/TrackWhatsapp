@@ -259,7 +259,9 @@ async def main():
         async with SessionLocal() as s:
             from app.models import AdCampaign
             s.add(AdCampaign(ad_id="120248875897040210", ad_name="Vídeo implante", adset_name="Público 30-55",
-                             campaign_name="[CONV] Implante", status="resolved"))
+                             campaign_name="[CONV] Implante", status="resolved", resolved_number_id=A))
+            s.add(AdCampaign(ad_id="999999999999", ad_name="Anúncio de outro cliente", campaign_name="Segredo",
+                             status="resolved", resolved_number_id=B))
             await s.commit()
         lst = (await http.get(f"/api/forms/{f['id']}/responses", headers=nic)).json()
         ana = next(x for x in lst if x["answers"].get("nome") == "Ana")["source"]
@@ -270,6 +272,12 @@ async def main():
         check("UTM com ids: nome do anúncio pelo cache de campanhas",
               bia["platform"] == "Facebook" and bia["ad"] == "Vídeo implante" and bia["adset"] == "Público 30-55"
               and bia["campaign"] == "[CONV] Implante" and bia["ad_id"] == "120248875897040210" and not bia["pending"], bia)
+        await sub({"nome": "Caio", "zap": "(31) 97777-3333", "quando": "Já"}, consent=True,
+                  url=f"https://t/f/{slug}?utm_source=fb&utm_content=999999999999&utm_content=%3DHYPERLINK(1)")
+        lst = (await http.get(f"/api/forms/{f['id']}/responses", headers=nic)).json()
+        caio = next(x for x in lst if x["answers"].get("nome") == "Caio")["source"]
+        check("id de anúncio de outro cliente na URL: não mostra o nome dele",
+              caio["ad"] == "999999999999" and "Segredo" not in str(caio) and caio["pending"], caio)
 
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)

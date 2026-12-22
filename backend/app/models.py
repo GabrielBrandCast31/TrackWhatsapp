@@ -463,6 +463,9 @@ class AdCampaign(Base):
     status: Mapped[str] = mapped_column(String(16), default="resolved")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    # linha cujo token resolveu o anuncio a partir da URL de um formulario: so as
+    # respostas dessa linha mostram o nome (id na URL e publico, o nome nao)
+    resolved_number_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

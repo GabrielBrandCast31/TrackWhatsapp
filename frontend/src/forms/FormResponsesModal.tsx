@@ -101,7 +101,11 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
 
   function exportCsv() {
     const cols = questions.map((f) => f.label);
-    const cell = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    // texto que começa com = + - @ vira fórmula no Excel: UTM e resposta vêm de quem preencheu
+    const cell = (v: string) => {
+      const t = String(v ?? "");
+      return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`;
+    };
     const srcCols = ["Origem", "Campanha", "Conjunto", "Anúncio"];
     const head = tab === "responses" ? ["Data", "Qualificado", ...srcCols, ...cols] : ["Última atividade", "Parou em", ...cols];
     const lines = [head.map(cell).join(";")];

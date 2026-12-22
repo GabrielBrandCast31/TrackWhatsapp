@@ -12,15 +12,23 @@ resposta pelo mesmo TL_ID.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import time
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import campaigns as campaigns_service
 from app import numbers as numbers_service
 from app import settings_store
 from app.models import AdCampaign, Contact, FormResponse, WaNumber
+from app.services import meta_ads
+
+log = logging.getLogger(__name__)
 
 PLATFORMS = {
     "fb": "Facebook", "facebook": "Facebook", "ig": "Instagram", "instagram": "Instagram",
@@ -30,7 +38,12 @@ PLATFORMS = {
     "tiktok": "TikTok", "linkedin": "LinkedIn", "kwai": "Kwai",
 }
 PAID_MEDIUMS = {"paid", "paid_social", "paidsocial", "cpc", "ppc", "cpm", "ads", "ad", "paid_search", "display"}
-_ID = re.compile(r"^\d{8,}$")
+_ID = re.compile(r"[0-9]{8,25}")
+RESOLVE_MAX = 20                 # consultas ao Meta por abertura da aba
+RETRY_SECONDS = 3600             # falha com o token da linha: tenta de novo depois de 1h
+_failed: dict[tuple[int, str], float] = {}
+_inflight: set[tuple[int, str]] = set()
+_tasks: set[asyncio.Task] = set()
 
 
 def url_params(url: str | None) -> dict:
@@ -59,7 +72,7 @@ def journey_params(utm: dict | None) -> dict:
 
 
 def _id(value: str | None) -> str | None:
-    return value if value and _ID.match(value) else None
+    return value if value and _ID.fullmatch(value) else None
 
 
 def ad_id_of(params: dict) -> str | None:
@@ -102,8 +115,6 @@ async def sources_for(session: AsyncSession, form_number_id: int | None, rows: l
     contact_ids = {r.contact_id for r in rows if r.contact_id}
     contacts: dict[int, Contact] = {}
     if contact_ids:
-        from sqlalchemy import select
-
         found = (await session.execute(select(Contact).where(Contact.id.in_(contact_ids)))).scalars().all()
         contacts = {c.id: c for c in found}
 
@@ -119,12 +130,76 @@ async def sources_for(session: AsyncSession, form_number_id: int | None, rows: l
         params_by[r.id] = (params, via)
 
     ad_ids = {ad_id_of(p) for p, _ in params_by.values()} - {None}
-    known = await campaigns_service.campaigns_for(session, ad_ids)
-    missing = [a for a in ad_ids if campaigns_service._stale(known.get(a))]
+    known = await _known_for_line(session, form_number_id, ad_ids)
+    missing = sorted(ad_ids - set(known))
     if missing and form_number_id:
         number = await session.get(WaNumber, form_number_id)
         if number is not None:
             cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
-            campaigns_service.schedule_resolve(cfg, missing)
+            _schedule(cfg, number.id, missing)
 
     return {rid: describe(p, known.get(ad_id_of(p) or ""), via) for rid, (p, via) in params_by.items()}
+
+
+async def _known_for_line(session: AsyncSession, number_id: int | None, ad_ids: set[str]) -> dict[str, AdCampaign]:
+    """Nome de anuncio so do que e desta linha: resolvido com o token dela, ou que
+    chegou de verdade num lead dela pelo WhatsApp. O id na URL e publico — sem isso,
+    qualquer um colaria o id do anuncio de outro cliente e leria o nome."""
+    if not ad_ids or not number_id:
+        return {}
+    cached = await campaigns_service.campaigns_for(session, ad_ids)
+    seen = set((await session.execute(
+        select(Contact.source_id).where(Contact.wa_number_id == number_id, Contact.source_id.in_(ad_ids)).distinct()
+    )).scalars().all())
+    return {a: row for a, row in cached.items()
+            if row.status in ("resolved", "manual") and (row.resolved_number_id == number_id or a in seen)}
+
+
+def _schedule(cfg: dict, number_id: int, ad_ids: list[str]) -> None:
+    """Busca no Meta, com o token da linha, o nome dos anuncios da URL. Falha nao vai
+    pro cache compartilhado (nao atrapalha a linha dona do anuncio): fica so aqui, por linha."""
+    if not meta_ads.ads_token(cfg):
+        return
+    now = time.monotonic()
+    todo = [a for a in ad_ids if (number_id, a) not in _inflight
+            and now - _failed.get((number_id, a), -RETRY_SECONDS * 2) > RETRY_SECONDS][:RESOLVE_MAX]
+    if not todo:
+        return
+
+    async def run() -> None:
+        from app.db import SessionLocal
+
+        try:
+            for ad_id in todo:
+                try:
+                    data = await meta_ads.fetch_ad(cfg, ad_id)
+                except Exception as exc:  # noqa: BLE001 — anuncio de outra conta, token sem acesso...
+                    _failed[(number_id, ad_id)] = time.monotonic()
+                    log.info("formulario: anuncio %s nao resolvido pela linha %s (%s)", ad_id, number_id, exc)
+                    continue
+                try:
+                    async with SessionLocal() as session:
+                        row = await session.get(AdCampaign, ad_id)
+                        if row is None:
+                            row = AdCampaign(ad_id=ad_id)
+                            session.add(row)
+                        if not row.manual:
+                            for key, value in data.items():
+                                setattr(row, key, value)
+                            row.status, row.error = "resolved", None
+                        row.resolved_number_id = number_id
+                        row.fetched_at = datetime.now(timezone.utc)
+                        await session.commit()
+                except Exception:  # noqa: BLE001
+                    log.exception("formulario: falha gravando o anuncio %s", ad_id)
+        finally:
+            _inflight.difference_update((number_id, a) for a in todo)
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _inflight.update((number_id, a) for a in todo)
+    task = loop.create_task(run())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
