@@ -1131,16 +1131,49 @@ function ContactInfo({
 /*  visualização 1: conversas (estilo WhatsApp)                                */
 /* -------------------------------------------------------------------------- */
 
-type Chip = 'all' | 'unread' | 'ads' | 'won'
+type Chip = 'all' | 'unread' | 'awaiting' | 'waiting_client' | 'followup' | 'ads' | 'won' | 'lost'
 
-const CHIPS: { id: Chip; label: string }[] = [
-  { id: 'all', label: 'Tudo' },
-  { id: 'unread', label: 'Não lidas' },
-  { id: 'ads', label: 'Anúncios' },
-  { id: 'won', label: 'Fechados' },
+const CHIPS: { id: Chip; label: string; hint: string }[] = [
+  { id: 'all', label: 'Tudo', hint: 'Todas as conversas' },
+  { id: 'unread', label: 'Não lidas', hint: 'Com mensagem ainda não aberta no painel' },
+  { id: 'awaiting', label: 'Não respondidas', hint: 'O cliente mandou a última mensagem e ninguém respondeu — quem espera há mais tempo aparece primeiro' },
+  { id: 'waiting_client', label: 'Esperando o cliente', hint: 'Você mandou a última mensagem e o cliente ainda não respondeu' },
+  { id: 'followup', label: 'Follow-up', hint: 'Com retorno ou follow-up programado, ou na etapa Follow-up' },
+  { id: 'ads', label: 'Anúncios', hint: 'Vindas de anúncio (Meta ou Google)' },
+  { id: 'won', label: 'Fechados', hint: 'Na etapa Fechado' },
+  { id: 'lost', label: 'Perdidos', hint: 'Na etapa Perdido' },
 ]
 
-function ConversationItem({ c, active, onOpen }: { c: CrmContact; active: boolean; onOpen: () => void }) {
+/** A conversa entra no filtro de situação? */
+function matchesChip(c: CrmContact, chip: Chip): boolean {
+  switch (chip) {
+    case 'unread': return c.unread_count > 0
+    // última mensagem do cliente: está esperando a resposta da equipe
+    case 'awaiting': return !!c.last_message_at && !c.last_message_from_me && c.stage !== 'perdido'
+    case 'waiting_client': return !!c.last_message_at && c.last_message_from_me && c.stage !== 'fechado' && c.stage !== 'perdido'
+    case 'followup': return !!c.next_followup || c.stage === 'followup'
+    case 'ads': return c.source.channel === 'meta_ads' || c.source.channel === 'google_ads'
+    case 'won': return c.stage === 'fechado'
+    case 'lost': return c.stage === 'perdido'
+    default: return true
+  }
+}
+
+/** "há 3 h", "há 2 d" — quanto tempo a conversa está parada. */
+function waitingFor(iso: string | null): string {
+  if (!iso) return ''
+  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+  if (min < 60) return `há ${min} min`
+  const h = Math.round(min / 60)
+  if (h < 48) return `há ${h} h`
+  return `há ${Math.round(h / 24)} d`
+}
+
+function ConversationItem({ c, active, onOpen, waiting }: {
+  c: CrmContact; active: boolean; onOpen: () => void
+  /** mostra há quanto tempo a conversa espera resposta */
+  waiting?: boolean
+}) {
   const unread = c.unread_count > 0
   const { label } = useFunnel()
   return (
@@ -1173,6 +1206,11 @@ function ConversationItem({ c, active, onOpen }: { c: CrmContact; active: boolea
         <div className="mt-1 flex min-w-0 items-center gap-1.5">
           <SourceTag source={c.source} compact />
           <span className="shrink-0 text-[10px] text-chat-muted">{label(c.stage)}</span>
+          {waiting && (
+            <span className="ml-auto shrink-0 rounded bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-300">
+              esperando {waitingFor(c.last_message_at)}
+            </span>
+          )}
         </div>
       </div>
     </button>
@@ -1322,6 +1360,9 @@ function Conversas({
   setSourceFilter,
   overview,
   multiLine = false,
+  chip,
+  setChip,
+  counts,
 }: {
   rows: CrmContact[]
   selectedId: number | null
@@ -1335,8 +1376,10 @@ function Conversas({
   setSourceFilter: (v: string) => void
   overview: CampaignOverview | null
   multiLine?: boolean
+  chip: Chip
+  setChip: (c: Chip) => void
+  counts: Record<Chip, number>
 }) {
-  const [chip, setChip] = useState<Chip>('all')
   const [searchMode, setSearchMode] = useState<SearchMode>('palavra')
   const [focus, setFocus] = useState<number | null>(null)
   const searching = q.trim().length > 0
@@ -1344,12 +1387,11 @@ function Conversas({
     setFocus(messageId)
     onOpen(id)
   }
-  const shown = rows.filter((c) => {
-    if (chip === 'unread') return c.unread_count > 0
-    if (chip === 'ads') return c.source.channel === 'meta_ads' || c.source.channel === 'google_ads'
-    if (chip === 'won') return c.stage === 'fechado'
-    return true
-  })
+  // as linhas já chegam filtradas pela situação (o mesmo filtro da lista e do kanban);
+  // em "não respondidas" quem espera há mais tempo vem primeiro
+  const shown = chip === 'awaiting'
+    ? [...rows].sort((a, b) => (a.last_message_at || '').localeCompare(b.last_message_at || ''))
+    : rows
 
   return (
     <div className="flex h-[max(560px,calc(100dvh-250px))] overflow-hidden rounded-xl border border-chat-line bg-chat-panel">
@@ -1383,12 +1425,14 @@ function Conversas({
               <button
                 key={c.id}
                 type="button"
+                title={c.hint}
                 onClick={() => setChip(c.id)}
                 className={`rounded-full px-3 py-1 text-[12px] transition-colors ${
                   chip === c.id ? 'bg-wa-900 text-wa-500' : 'bg-chat-header text-chat-muted hover:text-chat-text'
                 }`}
               >
                 {c.label}
+                {c.id !== 'all' && counts[c.id] > 0 && <span className="ml-1 opacity-70">{counts[c.id]}</span>}
               </button>
             ))}
           </div>
@@ -1404,7 +1448,8 @@ function Conversas({
             <p className="px-4 py-10 text-center text-xs text-chat-muted">Nenhuma conversa com esses filtros.</p>
           ) : (
             shown.map((c) => (
-              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => open(c.id)} />
+              <ConversationItem key={c.id} c={c} active={selectedId === c.id} onOpen={() => open(c.id)}
+                waiting={chip === 'awaiting'} />
             ))
           )}
         </div>
@@ -1904,6 +1949,8 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
   const [pipe, setPipe] = useState<CrmPipeline | null>(null)
   const [overview, setOverview] = useState<CampaignOverview | null>(null)
   const [filters, setFilters] = useState({ q: '', stage: '', onlyAttributed: false, source: '' })
+  // situação da conversa (não lidas, não respondidas…): vale nas três visualizações
+  const [chip, setChip] = useState<Chip>('all')
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ tone: 'good' | 'bad' | 'warn'; text: string } | null>(null)
@@ -2003,7 +2050,15 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  const shown = useMemo(() => rows.filter((c) => matchesSource(c.source, filters.source)), [rows, filters.source])
+  const shown = useMemo(
+    () => rows.filter((c) => matchesSource(c.source, filters.source) && matchesChip(c, chip)),
+    [rows, filters.source, chip],
+  )
+  const chipCounts = useMemo(() => {
+    const out = {} as Record<Chip, number>
+    for (const ch of CHIPS) out[ch.id] = rows.filter((c) => matchesSource(c.source, filters.source) && matchesChip(c, ch.id)).length
+    return out
+  }, [rows, filters.source])
   const setSource = (source: string) => setFilters((f) => ({ ...f, source }))
 
   if (loading) return <p className="text-sm text-ink-500">carregando…</p>
@@ -2142,6 +2197,17 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
                   <SourceSelect value={filters.source} onChange={setSource} overview={overview} />
                 </Field>
               </div>
+              <div className="w-52">
+                <Field label="Situação">
+                  <Select value={chip} onChange={(e) => setChip(e.target.value as Chip)}>
+                    {CHIPS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.id === 'all' ? 'Todas' : `${c.label} (${chipCounts[c.id]})`}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
               {view === 'lista' && (
                 <div className="w-44">
                   <Field label="Etapa">
@@ -2189,6 +2255,9 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
           setSourceFilter={setSource}
           overview={overview}
           multiLine={numbers.length > 1}
+          chip={chip}
+          setChip={setChip}
+          counts={chipCounts}
         />
       )}
 
