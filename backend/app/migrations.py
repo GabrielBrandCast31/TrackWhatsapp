@@ -92,6 +92,8 @@ _COLUMNS: dict[str, dict[str, str]] = {
     # qualificacao do formulario e o evento QualifiedLead
     "lead_forms": {"qualification": "JSON"},
     "form_responses": {
+        "quiz_score": "FLOAT",
+        "quiz_result": "VARCHAR(120)",
         "qualified": "BOOLEAN",
         "qualified_source": "VARCHAR(8)",
         "qualification": "JSON",

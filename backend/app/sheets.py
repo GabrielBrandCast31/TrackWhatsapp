@@ -53,6 +53,7 @@ def build_columns(
     *, form_title: str, response_id: int | str, created_at: datetime | None, fields: list[dict],
     answers: dict, qualified: bool | None, contact_utm: dict | None = None, page_url: str = "",
     transaction_id: str | None = None, test: bool = False,
+    quiz: tuple[float | None, str | None] | None = None,
 ) -> list[list[str]]:
     """Linha da planilha como pares [coluna, valor], na ordem em que aparecem."""
     when = (created_at or datetime.now(timezone.utc)).astimezone()
@@ -64,6 +65,10 @@ def build_columns(
     for f in fields:
         cols.append([f.get("label") or f["id"], str(answers.get(f["id"]) or "")])
     cols.append(["Qualificado", {True: "Sim", False: "Não"}.get(qualified, "")])
+    if quiz is not None:
+        score, result = quiz
+        cols.append(["Pontos do quiz", "" if score is None else f"{score:g}"])
+        cols.append(["Resultado do quiz", result or ""])
     utm = _utms(contact_utm, page_url)
     for k in UTM_KEYS:
         cols.append([f"utm_{k}", utm.get(k, "")])

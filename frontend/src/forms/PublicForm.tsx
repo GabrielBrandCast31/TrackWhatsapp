@@ -94,6 +94,8 @@ export default function PublicFormPage({ slug }: { slug: string }) {
   const [consent, setConsent] = useState(false);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState("");
+  /** quiz: o resultado que o servidor calculou (null = formulário comum ou escondido) */
+  const [quiz, setQuiz] = useState<{ title: string; text: string; image: string; score: number | null } | null>(null);
   const [redirecting, setRedirecting] = useState(0);
   // destino depois do envio: o WhatsApp da linha (montado no servidor, com o
   // TL_ID) ou a URL configurada
@@ -125,7 +127,8 @@ export default function PublicFormPage({ slug }: { slug: string }) {
   const fields = useMemo(() => form?.fields || [], [form]);
   // as telas de conteúdo entram na ordem da jornada, mas não contam como pergunta
   const questions = useMemo(() => fields.filter(isQuestion), [fields]);
-  const stepMode = cfg.layout === "step";
+  // quiz é sempre uma pergunta por vez: é o que dá o ritmo de jogo
+  const stepMode = cfg.layout === "step" || cfg.kind === "quiz";
   const field = stepMode && step >= 0 ? fields[step] : null;
   const isLast = step === fields.length - 1;
 
@@ -144,7 +147,8 @@ export default function PublicFormPage({ slug }: { slug: string }) {
 
   // redireciona depois do envio, quando configurado
   useEffect(() => {
-    if (!done || !redirectTo) return;
+    // quiz com resultado na tela: o lead lê e clica no botão — sem pular sozinho
+    if (!done || !redirectTo || quiz) return;
     setRedirecting(redirectDelay ?? cfg.redirect_delay);
     const t = window.setInterval(() => {
       setRedirecting((s) => {
@@ -245,6 +249,7 @@ export default function PublicFormPage({ slug }: { slug: string }) {
       }
       setRedirectTo(data.redirect_url || "");
       if (typeof data.redirect_delay === "number") setRedirectDelay(data.redirect_delay);
+      setQuiz(data.quiz || null);
       setDone(data.thank_you || "Obrigado!");
     } catch (e) {
       setErrs({ __form: e instanceof Error ? e.message : "Falha ao enviar — tente de novo." });
@@ -332,11 +337,41 @@ export default function PublicFormPage({ slug }: { slug: string }) {
         {done ? (
           // ---------------------------- tela final ----------------------------
           <div className="fq-in text-center">
-            <div className="mx-auto flex size-16 items-center justify-center rounded-full"
-              style={{ background: theme.primary, color: contrastOn(theme.primary) }}>
-              <Check className="size-8" />
-            </div>
-            <h1 className="mt-6 whitespace-pre-line text-2xl font-bold leading-snug">{done}</h1>
+            {quiz ? (
+              // ------------------------- resultado do quiz -------------------------
+              <>
+                <p className="text-sm font-semibold uppercase tracking-wider" style={{ color: theme.primary }}>
+                  Seu resultado
+                </p>
+                {quiz.image && (
+                  <img src={quiz.image} alt="" className="mx-auto mt-5 max-h-72 w-full object-cover"
+                    style={{ borderRadius: Math.min(radius + 6, 26) }} />
+                )}
+                {quiz.title && <h1 className="mt-5 text-3xl font-bold leading-tight md:text-4xl">{quiz.title}</h1>}
+                {quiz.score != null && (
+                  <p className="mt-3 inline-block px-3 py-1 text-sm font-semibold"
+                    style={{ background: withAlpha(theme.primary, 0.16), color: theme.primary, borderRadius: 999 }}>
+                    Você fez {quiz.score.toLocaleString("pt-BR")} ponto{quiz.score === 1 ? "" : "s"}
+                  </p>
+                )}
+                {quiz.text && <p className="mx-auto mt-4 max-w-xl whitespace-pre-line text-base leading-relaxed opacity-80 md:text-lg">{quiz.text}</p>}
+                {redirectTo && (
+                  <a href={redirectTo}
+                    className="mt-8 inline-flex items-center gap-2 px-7 py-3.5 text-base font-bold transition-transform hover:scale-[1.02]"
+                    style={btn}>
+                    {redirectTo.startsWith("https://wa.me/") ? "Falar no WhatsApp" : "Continuar"} <ArrowRight className="size-5" />
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="mx-auto flex size-16 items-center justify-center rounded-full"
+                  style={{ background: theme.primary, color: contrastOn(theme.primary) }}>
+                  <Check className="size-8" />
+                </div>
+                <h1 className="mt-6 whitespace-pre-line text-2xl font-bold leading-snug">{done}</h1>
+              </>
+            )}
             {redirectTo && (
               <p className="mt-4 text-sm opacity-60">
                 {redirectTo.startsWith("https://wa.me/") ? "Abrindo o WhatsApp" : "Redirecionando"} em {redirecting}s…{" "}
@@ -524,6 +559,40 @@ function FieldInput({ field, value, theme, big, inputRef, onChange, onToggle, on
 
   if (field.type === "choice" || field.type === "multi") {
     const multi = field.type === "multi";
+    const images = field.images || {};
+    if (field.options.some((o) => images[o])) {
+      // quiz com imagens: cartões em grade, a imagem em cima e a opção embaixo
+      return (
+        <div>
+          <div className="grid grid-cols-2 gap-3">
+            {field.options.map((opt) => {
+              const sel = multi ? list.includes(opt) : str === opt;
+              return (
+                <button key={opt} type="button"
+                  onClick={() => (multi ? onToggle(opt) : onPick(opt))}
+                  className="flex flex-col overflow-hidden border-2 text-left font-medium transition-all hover:scale-[1.02]"
+                  style={{
+                    borderColor: sel ? theme.primary : withAlpha(theme.text, 0.16),
+                    background: sel ? withAlpha(theme.primary, 0.16) : withAlpha(theme.text, 0.03),
+                    borderRadius: soft, color: theme.text,
+                  }}>
+                  {images[opt] ? (
+                    <img src={images[opt]} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover" />
+                  ) : (
+                    <span className="aspect-[4/3] w-full" style={{ background: withAlpha(theme.text, 0.06) }} />
+                  )}
+                  <span className="flex items-center gap-2 px-3 py-2.5 text-sm">
+                    {sel && <Check className="size-4 shrink-0" style={{ color: theme.primary }} />}
+                    <span className="flex-1">{opt}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {multi && <p className="mt-2 text-xs opacity-50">Você pode marcar mais de uma opção.</p>}
+        </div>
+      );
+    }
     return (
       <div className="space-y-2.5">
         {field.options.map((opt, i) => {

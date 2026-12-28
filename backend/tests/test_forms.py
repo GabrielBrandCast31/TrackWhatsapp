@@ -289,6 +289,60 @@ async def main():
               pedidos and all(tok != "TOKEN-GLOBAL-DA-AGENCIA" for tok, _ in pedidos), pedidos)
         form_source._schedule = real_schedule
 
+        print("quiz")
+        qbody = {
+            "title": "Quiz Sorriso", "wa_number_id": A,
+            "fields": [
+                {"id": "dor", "label": "Sente dor?", "type": "choice", "options": ["Sim", "Não"],
+                 "points": {"Sim": 10, "Não": 0, "Fantasma": 99}, "images": {"Sim": "https://img/s.png", "Não": "javascript:x"}},
+                {"id": "o_que", "label": "O que incomoda?", "type": "multi", "options": ["Cor", "Forma, tamanho", "Falha"],
+                 "points": {"Cor": 2, "Forma, tamanho": 3, "Falha": "5,5"}},
+                {"id": "nome", "label": "Nome", "type": "text"},
+                {"id": "zap", "label": "WhatsApp", "type": "phone"},
+            ],
+            "settings": {"kind": "quiz", "whatsapp_redirect": True, "whatsapp_phone": "5531999990000",
+                         "whatsapp_message": "Oi! Fiz o quiz.", "quiz_show_score": True,
+                         "quiz_results": [
+                             {"title": "Urgente", "text": "Agende já", "min": 10},
+                             {"title": "Estética", "min": "", "max": 9.99, "image": "ftp://x"},
+                             {"title": ""},
+                         ]},
+        }
+        qf = (await http.post("/api/forms", headers=nic, json=qbody)).json()
+        qfield = qf["fields"][0]
+        check("quiz: pontos só das opções que existem", qfield["points"] == {"Sim": 10}, qfield.get("points"))
+        check("quiz: imagem só http(s)", qfield["images"] == {"Sim": "https://img/s.png"}, qfield.get("images"))
+        check("quiz: pontos decimais com vírgula", qf["fields"][1]["points"]["Falha"] == 5.5, qf["fields"][1])
+        res = qf["settings"]["quiz_results"]
+        check("quiz: resultados limpos (sem título some, imagem inválida vazia)",
+              [r["title"] for r in res] == ["Urgente", "Estética"] and res[1]["image"] == "" and res[1]["min"] is None, res)
+        pub = (await http.get(f"/api/forms/public/{qf['slug']}")).json()
+        check("quiz: página pública sem os pontos nem as faixas",
+              "points" not in str(pub["fields"]) and "quiz_results" not in pub["settings"] and pub["settings"]["kind"] == "quiz", pub)
+        qsub = lambda answers: http.post(f"/api/forms/public/{qf['slug']}/submit", json={"answers": answers})
+        r = (await qsub({"dor": "Sim", "o_que": ["Cor", "Forma, tamanho"], "nome": "Lia", "zap": "(31) 97777-1111"})).json()
+        check("quiz: soma os pontos (multi com vírgula na opção) e escolhe a faixa",
+              r["quiz"] == {"title": "Urgente", "text": "Agende já", "image": "", "score": 15}, r.get("quiz"))
+        check("quiz: resultado na mensagem do WhatsApp", "Meu%20resultado%3A%2A%20Urgente" in r["redirect_url"], r["redirect_url"])
+        r = (await qsub({"dor": "Não", "o_que": ["Falha"], "nome": "Rui", "zap": "(31) 97777-2222"})).json()
+        check("quiz: outra faixa", r["quiz"]["title"] == "Estética" and r["quiz"]["score"] == 5.5, r.get("quiz"))
+        qlst = (await http.get(f"/api/forms/{qf['id']}/responses", headers=nic)).json()
+        lia = next(x for x in qlst if x["answers"].get("nome") == "Lia")
+        check("quiz: resultado gravado na resposta", lia["quiz_result"] == "Urgente" and lia["quiz_score"] == 15, lia)
+        async with SessionLocal() as s:
+            from app.models import Contact as _C
+            c = await s.get(_C, lia["contact_id"])
+            check("quiz: resultado na anotação do lead no CRM", "🏆 Resultado: Urgente (15 pts)" in (c.note or ""), c.note)
+        await http.patch(f"/api/forms/{qf['id']}", headers=nic, json={"settings": {
+            **qf["settings"], "whatsapp_message": "Deu {resultado} com {pontos} pontos", "quiz_show_result": False}})
+        r = (await qsub({"dor": "Sim", "o_que": ["Cor"], "nome": "Teo", "zap": "(31) 97777-3333"})).json()
+        check("quiz: {resultado} e {pontos} na mensagem", "Deu%20Urgente%20com%2012%20pontos" in r["redirect_url"]
+              and "Meu%20resultado" not in r["redirect_url"], r["redirect_url"])
+        check("quiz: resultado escondido na tela final", r["quiz"] is None, r.get("quiz"))
+        plain = (await http.get(f"/api/forms/public/{slug}")).json()
+        r = (await http.get("/api/forms", headers=nic)).json()
+        check("formulário comum continua 'form'", next(x for x in r if x["slug"] == slug)["settings"]["kind"] == "form")
+
         await http.patch(f"/api/forms/{f['id']}", headers=nic, json={"active": False})
         check("pausado: link público some", (await http.get(f"/api/forms/public/{slug}")).status_code == 404)
 

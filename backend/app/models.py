@@ -790,6 +790,9 @@ class FormResponse(Base):
     # linha na planilha do Google Sheets: sent | failed (None = formulario sem planilha)
     sheets_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     sheets_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # quiz: pontos somados e o titulo do resultado na hora do envio
+    quiz_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quiz_result: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 

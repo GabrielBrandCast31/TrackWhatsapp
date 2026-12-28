@@ -6,7 +6,7 @@ import {
 import { FormAiModal } from '../forms/FormAiModal'
 import { FormEditorModal } from '../forms/FormEditorModal'
 import { FormResponsesModal } from '../forms/FormResponsesModal'
-import { DEFAULT_THEME } from '../forms/formKit'
+import { DEFAULT_THEME, quizStarter } from '../forms/formKit'
 import {
   Check,
   ClipboardList,
@@ -156,6 +156,17 @@ export default function Forms() {
           >
             <Plus className="size-4" /> Novo formulário
           </button>
+          <button
+            onClick={() => {
+              setDraft(quizStarter() as Partial<LeadForm>)
+              setEditing('new')
+            }}
+            disabled={lines.length === 0}
+            title="Quiz com pontos por opção e tela de resultado — funil de quiz"
+            className="inline-flex items-center gap-2 rounded-lg border border-violet-400/40 bg-violet-500/10 px-3.5 py-2 text-sm font-semibold text-violet-300 hover:bg-violet-500/20 disabled:opacity-40"
+          >
+            <Sparkles className="size-4" /> Novo quiz
+          </button>
         </div>
       </div>
 
@@ -217,7 +228,7 @@ export default function Forms() {
                       <p className="truncate text-[11px] text-ink-500">
                         {f.number_label ? `${f.number_label} · ` : ''}
                         {f.fields.filter((x) => x.type !== "info").length} pergunta(s)
-                        {f.settings.layout === 'page' ? ' · página única' : ''}
+                        {f.settings.kind === 'quiz' ? ' · quiz' : f.settings.layout === 'page' ? ' · página única' : ''}
                       </p>
                     </div>
                   </div>

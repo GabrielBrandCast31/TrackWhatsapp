@@ -69,7 +69,42 @@ export const DEFAULT_SETTINGS: LeadFormSettings = {
   sheets_enabled: false, sheets_url: "", sheets_tab: "Respostas", sheets_secret: "",
   use_line_pixel: false,
   notify_line_number: false,
+  kind: "form",
+  quiz_show_result: true, quiz_show_score: false, quiz_result_in_whatsapp: true,
+  quiz_results: [],
 };
+
+/** Quiz pronto para começar: pontos por opção, faixas de resultado e a captura
+ *  de contato no fim (o lead já investiu nas respostas e quer ver o resultado). */
+export function quizStarter(): { title: string; headline: string; description: string;
+  thank_you: string; fields: LeadFormField[]; settings: Partial<LeadFormSettings> } {
+  const q = (id: string, label: string, options: string[], points: number[]): LeadFormField => ({
+    id, label, type: "choice", required: true, options, placeholder: "", help: "",
+    points: Object.fromEntries(options.map((o, i) => [o, points[i]])),
+  });
+  return {
+    title: "Quiz",
+    headline: "Descubra em 1 minuto qual é o seu perfil",
+    description: "Responda 3 perguntas rápidas e veja o resultado na hora.",
+    thank_you: "Pronto! Esse é o seu resultado. 💚",
+    fields: [
+      q("q1", "Qual é o seu principal objetivo hoje?", ["Resolver um problema urgente", "Melhorar o que já tenho", "Só estou pesquisando"], [10, 5, 0]),
+      q("q2", "Quando você pretende começar?", ["Esta semana", "Este mês", "Ainda não sei"], [10, 5, 0]),
+      q("q3", "Você já tentou resolver isso antes?", ["Sim, e não deu certo", "Sim, em parte", "Nunca tentei"], [5, 3, 0]),
+      { ...emptyField(4), id: "nome", label: "Para ver o seu resultado, qual o seu nome?", type: "text" },
+      { ...emptyField(5), id: "whatsapp", label: "E o seu WhatsApp?", type: "phone" },
+    ],
+    settings: {
+      kind: "quiz", layout: "step", cover_button: "Começar o quiz",
+      quiz_results: [
+        { id: "r1", title: "Pronto para agir", text: "Você tem urgência e clareza — vamos conversar agora para montar o plano.", image: "", min: 18, max: null },
+        { id: "r2", title: "No caminho certo", text: "Você já sabe o que quer. Falta só o próximo passo — a gente te ajuda.", image: "", min: 8, max: 17.99 },
+        { id: "r3", title: "Começando a explorar", text: "Ótimo momento para entender as opções sem pressa.", image: "", min: null, max: 7.99 },
+      ],
+      whatsapp_message: "Olá! Fiz o quiz e quero saber mais.",
+    },
+  };
+}
 
 /** Igual a FIRST_CONTACT_MESSAGE do backend: vai quando o campo fica vazio. */
 export const FIRST_CONTACT_MESSAGE =

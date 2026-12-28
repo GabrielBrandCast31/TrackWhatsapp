@@ -158,8 +158,9 @@ def _selected(answer: str, field: dict | None) -> set[str]:
         return set()
     options = (field or {}).get("options") or []
     if field and field.get("type") == "multi" and options:
-        parts = {p.strip() for p in a.split(", ")}
-        return {o for o in options if o in parts or o == a}
+        # ", A, B, " contem ", A, " — vale tambem para opcao com virgula ("Forma, tamanho")
+        joined = f", {a}, "
+        return {o for o in options if f", {o}, " in joined}
     return {a}
 
 

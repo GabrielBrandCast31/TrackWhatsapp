@@ -22,6 +22,20 @@ export interface LeadFormField {
   content?: string
   /** só no tipo 'info': imagem ou vídeo (YouTube/Vimeo) mostrado na tela */
   media_url?: string
+  /** quiz: pontos de cada opção (não vai para a página pública) */
+  points?: Record<string, number>
+  /** quiz: imagem de cada opção (URL http/https) */
+  images?: Record<string, string>
+}
+
+/** Resultado do quiz: vale para a faixa de pontos [min, max] (vazio = aberto). */
+export interface QuizResult {
+  id: string
+  title: string
+  text: string
+  image: string
+  min: number | null
+  max: number | null
 }
 
 export interface LeadFormTheme {
@@ -76,6 +90,13 @@ export interface LeadFormSettings {
   use_line_pixel: boolean
   /** aviso de novo lead também para o número da própria linha */
   notify_line_number: boolean
+  /** form = formulário comum · quiz = pontos por opção e tela de resultado */
+  kind: 'form' | 'quiz'
+  quiz_show_result: boolean
+  quiz_show_score: boolean
+  /** leva "Meu resultado: X" na mensagem pronta do WhatsApp */
+  quiz_result_in_whatsapp: boolean
+  quiz_results: QuizResult[]
 }
 
 export type QualOp = 'is_any' | 'is_none' | 'contains' | 'not_contains' | 'gte' | 'lte' | 'filled' | 'empty'
@@ -177,6 +198,9 @@ export interface LeadFormResponse {
   /** linha na planilha do Google Sheets */
   sheets_status: 'sent' | 'failed' | null
   sheets_error: string | null
+  /** quiz: pontos somados e o resultado na hora do envio */
+  quiz_score?: number | null
+  quiz_result?: string | null
   /** de onde veio (UTMs da visita ou jornada do lead); só na lista de respostas */
   source?: FormResponseSource | null
 }

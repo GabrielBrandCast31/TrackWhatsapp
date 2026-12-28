@@ -23,6 +23,7 @@ import { ThemePresetPicker } from './ThemePresets';
 import { Field, INPUT, SettingRow, Toggle } from './editorUi';
 import { SheetsPanel, validSheetsUrl } from './SheetsPanel';
 import { DEFAULT_QUALIFICATION, QualActions, QualCriteria, QualRouting, QualSimulator } from './QualificationPanel';
+import { QuizOptionsEditor, QuizPanel } from './QuizPanel';
 
 type Cat = "geral" | "aparencia" | "perguntas" | "qualificacao" | "comportamento" | "notificacoes" | "integracoes";
 
@@ -65,7 +66,7 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
     capi_token: form?.capi_token || "",
     logo_url: form?.logo_url || "",
     theme: { ...DEFAULT_THEME, ...(form?.theme || draft?.theme || {}) } as LeadFormTheme,
-    settings: { ...DEFAULT_SETTINGS, ...(form?.settings || {}) } as LeadFormSettings,
+    settings: { ...DEFAULT_SETTINGS, ...(draft?.settings || {}), ...(form?.settings || {}) } as LeadFormSettings,
     qualification: { ...DEFAULT_QUALIFICATION, ...(form?.qualification || {}) },
   });
   const [fields, setFields] = useState<LeadFormField[]>(
@@ -208,6 +209,10 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
     if (semOpcao >= 0) {
       setCat("perguntas");
       setErr(`A pergunta ${semOpcao + 1} precisa de pelo menos 2 opções.`); return;
+    }
+    if (d.settings.kind === "quiz") {
+      const semTitulo = d.settings.quiz_results.findIndex((r) => !r.title.trim());
+      if (semTitulo >= 0) { setCat("perguntas"); setErr(`Dê um título ao resultado ${semTitulo + 1} do quiz.`); return; }
     }
     if (d.settings.sheets_enabled && !validSheetsUrl(d.settings.sheets_url)) {
       setCat("integracoes"); setErr("Cole a URL do app da Web do Apps Script (termina em /exec) ou desligue a planilha."); return;
@@ -445,13 +450,21 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
       ),
     },
     {
+      id: "quiz", cat: "perguntas", icon: Star, title: "Quiz",
+      desc: d.settings.kind === "quiz"
+        ? `${d.settings.quiz_results.length} resultado(s) — pontos por opção e tela de resultado`
+        : "Transforme em quiz: pontos por opção e um resultado no fim",
+      kw: "quiz pontos pontuacao resultado perfil teste funil gamificado score faixa imagem opcao",
+      body: <QuizPanel settings={d.settings} onSettings={setCfg} fields={fields} />,
+    },
+    {
       id: "campos", cat: "perguntas", icon: ListChecks, title: "Jornada do formulário",
       desc: "Perguntas que qualificam e telas de conteúdo que aumentam a consciência do lead, na ordem em que aparecem",
       kw: "pergunta campo tipo obrigatorio opcoes placeholder ajuda nota data numero lista conteudo consciencia jornada video imagem texto educar",
       body: (
         <div className="space-y-2.5">
           {fields.map((q, i) => (
-            <FieldCard key={q.id || i} f={q} index={i} total={fields.length}
+            <FieldCard key={q.id || i} f={q} index={i} total={fields.length} quiz={d.settings.kind === "quiz"}
               onPatch={(patch) => patchField(i, patch)}
               onMove={(dir) => moveField(i, dir)}
               onRemove={() => setFields(fields.filter((_, j) => j !== i))}
@@ -998,7 +1011,7 @@ export function FormEditorModal({ form, clients, defaultLine = 0, draft, onClose
           ) : (
             <p className="text-xs text-ink-400">
               {questions.length} pergunta(s){fields.length > questions.length ? ` · ${fields.length - questions.length} conteúdo(s)` : ""}
-              {" · "}{d.settings.layout === "step" ? "uma por vez" : "página única"}
+              {" · "}{d.settings.kind === "quiz" ? `quiz com ${d.settings.quiz_results.length} resultado(s)` : d.settings.layout === "step" ? "uma por vez" : "página única"}
               {d.qualification.whatsapp_only_qualified ? " · WhatsApp só para qualificados" : ""}
               {d.logo_url ? " · com logo" : ""}{d.active ? "" : " · pausado"}
               {d.qualification.enabled ? ` · ${d.qualification.rules.length} regra(s) de qualificação` : ""}
@@ -1073,8 +1086,8 @@ const PALETTES = [
 
 // ------------------------------- peças de UI -------------------------------
 // ------------------------------ cartão de campo ----------------------------
-function FieldCard({ f, index, total, onPatch, onMove, onRemove, onDuplicate }: {
-  f: LeadFormField; index: number; total: number;
+function FieldCard({ f, index, total, quiz, onPatch, onMove, onRemove, onDuplicate }: {
+  f: LeadFormField; index: number; total: number; quiz?: boolean;
   onPatch: (patch: Partial<LeadFormField>) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
@@ -1166,6 +1179,9 @@ function FieldCard({ f, index, total, onPatch, onMove, onRemove, onDuplicate }: 
             }} />
           {f.options.length < 2 && (
             <p className="mt-1 text-[11px] text-red-300">Escreva pelo menos 2 opções.</p>
+          )}
+          {quiz && f.options.length > 0 && (
+            <QuizOptionsEditor key={f.options.join("\n")} f={f} onPatch={onPatch} />
           )}
           {f.options.length > 0 && (
             <DisqualifyPicker f={f} onPatch={onPatch} />

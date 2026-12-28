@@ -105,12 +105,22 @@ DEFAULT_SETTINGS = {
     # aviso de novo lead tambem para o numero da propria linha (alem do campo
     # `whatsapp_notify`): cai no "Voce" do WhatsApp do cliente
     "notify_line_number": False,
+    # quiz: o mesmo formulario, com pontos por opcao e uma tela de resultado
+    # (ver quiz_outcome). "form" = formulario comum.
+    "kind": "form",
+    "quiz_show_result": True,         # mostra o resultado na tela final
+    "quiz_show_score": False,         # mostra os pontos junto do resultado
+    "quiz_result_in_whatsapp": True,  # leva o resultado na mensagem pronta do WhatsApp
+    "quiz_results": [],               # faixas de pontos -> resultado (clean_quiz_results)
 }
 LAYOUTS = ("step", "page")
+KINDS = ("form", "quiz")
+QUIZ_RESULTS_MAX = 12
+QUIZ_POINTS_LIMIT = 1000
 PUBLIC_SETTINGS = (
     "layout", "show_cover", "cover_button", "show_progress", "show_branding", "branding_text",
     "logo_size", "consent_enabled", "consent_text", "redirect_url", "redirect_delay",
-    "whatsapp_redirect", "track_journey",
+    "whatsapp_redirect", "track_journey", "kind",
 )
 LOGO_MAX_CHARS = 400_000
 FIRST_CONTACT_MESSAGE = (
@@ -154,6 +164,22 @@ def clean_fields(fields) -> list[dict]:
             # opcoes desqualificatorias: quem marca uma delas sai desqualificado na hora
             marked = {str(o).strip()[:100] for o in (f.get("disqualify") or []) if str(o).strip()}
             item["disqualify"] = [o for o in item["options"] if o in marked]
+            # quiz: pontos e imagem por opcao (so as opcoes que existem)
+            points = {}
+            for o, v in (f.get("points") or {}).items() if isinstance(f.get("points"), dict) else ():
+                o = str(o).strip()[:100]
+                n = _quiz_number(v)
+                if o in item["options"] and n:
+                    points[o] = max(-QUIZ_POINTS_LIMIT, min(QUIZ_POINTS_LIMIT, n))
+            if points:
+                item["points"] = points
+            images = {}
+            for o, v in (f.get("images") or {}).items() if isinstance(f.get("images"), dict) else ():
+                o, url = str(o).strip()[:100], str(v or "").strip()[:500]
+                if o in item["options"] and url.startswith(("http://", "https://")):
+                    images[o] = url
+            if images:
+                item["images"] = images
         if ftype == CONTENT_TYPE:
             media = str(f.get("media_url") or "").strip()[:500]
             item["required"] = False
@@ -203,6 +229,8 @@ def clean_settings(settings) -> dict:
         if k not in DEFAULT_SETTINGS:
             continue
         default = DEFAULT_SETTINGS[k]
+        if isinstance(default, list):
+            continue  # tratado a parte, abaixo
         if isinstance(default, bool):
             out[k] = bool(v)
         elif isinstance(default, int):
@@ -214,6 +242,9 @@ def clean_settings(settings) -> dict:
             out[k] = str(v or "").strip()[:500]
     if out["layout"] not in LAYOUTS:
         out["layout"] = DEFAULT_SETTINGS["layout"]
+    if out["kind"] not in KINDS:
+        out["kind"] = DEFAULT_SETTINGS["kind"]
+    out["quiz_results"] = clean_quiz_results(settings.get("quiz_results"))
     out["logo_size"] = max(20, min(out["logo_size"], 120))
     out["redirect_delay"] = max(0, min(out["redirect_delay"], 30))
     out["cover_button"] = out["cover_button"][:40] or DEFAULT_SETTINGS["cover_button"]
@@ -234,6 +265,88 @@ def clean_settings(settings) -> dict:
     if out["first_contact_audience"] not in FIRST_CONTACT_AUDIENCES:
         out["first_contact_audience"] = DEFAULT_SETTINGS["first_contact_audience"]
     return out
+
+
+def _quiz_number(v) -> float | None:
+    """Pontos/limites de faixa: numero com ate 2 casas, ou None se vazio/invalido."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        n = round(float(str(v).strip().replace(",", ".")), 2)
+    except ValueError:
+        return None
+    if n != n or n in (float("inf"), float("-inf")):
+        return None
+    return int(n) if n == int(n) else n
+
+
+def clean_quiz_results(items) -> list[dict]:
+    """Resultados do quiz: cada um vale para uma faixa de pontos [min, max]
+    (limite vazio = aberto). Na hora de escolher vale o primeiro da lista que
+    cobre a pontuacao — a ordem da tela e a prioridade."""
+    out: list[dict] = []
+    for i, r in enumerate(items if isinstance(items, list) else []):
+        if not isinstance(r, dict):
+            continue
+        title = str(r.get("title") or "").strip()[:120]
+        if not title:
+            continue
+        image = str(r.get("image") or "").strip()[:500]
+        lo, hi = _quiz_number(r.get("min")), _quiz_number(r.get("max"))
+        if lo is not None and hi is not None and lo > hi:
+            lo, hi = hi, lo
+        rid = re.sub(r"[^A-Za-z0-9_-]", "", str(r.get("id") or ""))[:40] or f"r{i + 1}"
+        out.append({
+            "id": rid, "title": title,
+            "text": str(r.get("text") or "").strip()[:1000],
+            "image": image if image.startswith(("http://", "https://")) else "",
+            "min": lo, "max": hi,
+        })
+    seen: set[str] = set()
+    for i, r in enumerate(out):
+        if r["id"] in seen:
+            r["id"] = f"{r['id']}_{i}"
+        seen.add(r["id"])
+    return out[:QUIZ_RESULTS_MAX]
+
+
+def quiz_score(fields: list[dict], answers: dict) -> float:
+    """Soma dos pontos das opcoes marcadas (multipla escolha soma cada uma)."""
+    total = 0.0
+    for f in fields or []:
+        points = f.get("points") or {}
+        if not points:
+            continue
+        for opt in ql._selected(str((answers or {}).get(f["id"]) or ""), f):
+            total += float(points.get(opt) or 0)
+    total = round(total, 2)
+    return int(total) if total == int(total) else total
+
+
+def quiz_pick(results: list[dict], score: float) -> dict | None:
+    for r in results or []:
+        if (r["min"] is None or score >= r["min"]) and (r["max"] is None or score <= r["max"]):
+            return r
+    return None
+
+
+def quiz_outcome(form: LeadForm, answers: dict) -> dict | None:
+    """{score, result} do quiz para essas respostas; None se nao for quiz."""
+    settings = clean_settings(form.settings)
+    if settings["kind"] != "quiz":
+        return None
+    score = quiz_score(clean_fields(form.fields), answers)
+    return {"score": score, "result": quiz_pick(settings["quiz_results"], score)}
+
+
+def quiz_line(title: str | None, score) -> str:
+    """"🏆 Resultado: Perfil X (12 pts)" — o que vai no aviso, no CRM e no WhatsApp."""
+    if not title and score is None:
+        return ""
+    pts = "" if score is None else f"{score:g} pts" if isinstance(score, float) else f"{score} pts"
+    if title:
+        return f"🏆 Resultado: {title}" + (f" ({pts})" if pts else "")
+    return f"🏆 Pontuação: {pts}"
 
 
 def clean_logo(url) -> str:
@@ -402,6 +515,7 @@ def serialize_response(r: FormResponse) -> dict:
         "ql_event_status": r.ql_event_status, "ql_event_error": r.ql_event_error,
         "ql_event_at": r.ql_event_at,
         "sheets_status": r.sheets_status, "sheets_error": r.sheets_error,
+        "quiz_score": r.quiz_score, "quiz_result": r.quiz_result,
     }
 
 
@@ -433,7 +547,8 @@ def public_payload(form: LeadForm, number: WaNumber | None, pixel_id: str | None
         "headline": form.headline or form.title,
         "description": form.description or "",
         # sem as opcoes desqualificatorias: o lead nao precisa saber qual resposta barra
-        "fields": [{k: v for k, v in f.items() if k != "disqualify"} for f in clean_fields(form.fields)],
+        # nem os pontos do quiz: o resultado e calculado no servidor
+        "fields": [{k: v for k, v in f.items() if k not in ("disqualify", "points")} for f in clean_fields(form.fields)],
         "theme": clean_theme(form.theme),
         "thank_you": form.thank_you or THANK_YOU,
         "pixel_id": (form.pixel_id or "") if pixel_id is None else pixel_id,
@@ -565,6 +680,11 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
     )
     if verdict["qualified"] is not None:
         _apply_verdict(response, verdict, now)
+    quiz = quiz_outcome(form, clean)
+    if quiz is not None:
+        response.quiz_score = quiz["score"]
+        response.quiz_result = quiz["result"]["title"] if quiz["result"] else None
+        resumo = f"{quiz_line(response.quiz_result, quiz['score'])}\n{resumo}"
     session.add(response)
 
     # o envio do formulario e um evento da jornada do visitante
@@ -647,6 +767,12 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
         target = settings["whatsapp_phone"] or line_phone(number)
         if target:
             msg = settings["whatsapp_message"]
+            if quiz is not None:
+                title = quiz["result"]["title"] if quiz["result"] else ""
+                if "{resultado}" in msg or "{pontos}" in msg:
+                    msg = msg.replace("{resultado}", title).replace("{pontos}", f"{quiz['score']:g}")
+                elif settings["quiz_result_in_whatsapp"] and title:
+                    msg = f"{msg}\n\n*Meu resultado:* {title}" if msg.strip() else f"*Meu resultado:* {title}"
             if settings["whatsapp_include_answers"]:
                 msg = with_answers(msg, clean, labels)
             if tl:
@@ -659,6 +785,20 @@ async def submit(session: AsyncSession, form: LeadForm, answers: dict, ctx: dict
         "redirect_url": qcfg["unqualified_redirect_url"] if blocked else (whatsapp or settings["redirect_url"]),
         "redirect_delay": qcfg["unqualified_redirect_delay"] if blocked else settings["redirect_delay"],
         "qualified_event": qualified_event,
+        "quiz": _public_quiz(quiz, settings),
+    }
+
+
+def _public_quiz(quiz: dict | None, settings: dict) -> dict | None:
+    """O que a tela final do quiz mostra (nada, se o resultado estiver escondido)."""
+    if quiz is None or not settings["quiz_show_result"]:
+        return None
+    r = quiz["result"]
+    if r is None and not settings["quiz_show_score"]:
+        return None
+    return {
+        "title": r["title"] if r else "", "text": r["text"] if r else "", "image": r["image"] if r else "",
+        "score": quiz["score"] if settings["quiz_show_score"] else None,
     }
 
 
@@ -715,6 +855,8 @@ async def _after_submit(form_id, response_id, clean, labels, nome, phone, email,
                 log.warning("formulario %s: conferir o numero no WhatsApp falhou: %s", form.id, exc)
 
         response = await session.get(FormResponse, response_id)
+        if response is not None and response.quiz_score is not None:
+            resumo = f"{quiz_line(response.quiz_result, response.quiz_score)}\n{resumo}"
         qcfg = ql.clean_config(form.qualification)
         qualified = response.qualified if response is not None else None
         verdict = response.qualification if response is not None else None
@@ -766,7 +908,9 @@ async def _after_submit(form_id, response_id, clean, labels, nome, phone, email,
         url = clean_settings(form.settings)["webhook_url"]
         if url:
             try:
-                await send_webhook(form, response_id, clean, labels, url, qualified)
+                quiz = ({"score": response.quiz_score, "result": response.quiz_result}
+                        if response is not None and response.quiz_score is not None else None)
+                await send_webhook(form, response_id, clean, labels, url, qualified, quiz)
             except Exception as exc:  # noqa: BLE001
                 log.warning("formulario %s: webhook falhou: %s", form.id, exc)
 
@@ -1089,6 +1233,7 @@ async def push_to_sheets(session: AsyncSession, form: LeadForm, response: FormRe
         fields=question_fields(form.fields), answers=response.answers or {}, qualified=response.qualified,
         contact_utm=(contact.last_utm or contact.first_utm) if contact else None,
         page_url=(response.capi_ctx or {}).get("url") or "", transaction_id=response.transaction_id,
+        quiz=(response.quiz_score, response.quiz_result) if cfg["kind"] == "quiz" else None,
     )
     try:
         await sheets.append_row(cfg["sheets_url"], cfg["sheets_secret"], cfg["sheets_tab"], columns)
@@ -1161,6 +1306,7 @@ def pinned_request(url: str, ip: str | None) -> tuple[str, dict, dict]:
 
 async def send_webhook(
     form: LeadForm, response_id: int, clean: dict, labels: dict, url: str, qualified: bool | None = None,
+    quiz: dict | None = None,
 ) -> None:
     ip = await asyncio.to_thread(check_webhook_target, url)
     target, headers, extensions = pinned_request(url, ip)
@@ -1173,6 +1319,8 @@ async def send_webhook(
         "answers_by_id": clean,
         "qualified": qualified,
     }
+    if quiz is not None:
+        payload["quiz"] = quiz
     # sem seguir redirect: um 302 pra rede interna furaria a checagem
     async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
         r = await client.post(target, json=payload, headers=headers, extensions=extensions)

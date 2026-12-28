@@ -21,6 +21,8 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
   const [saving, setSaving] = useState<number | null>(null);
   const [qErr, setQErr] = useState("");
   const [adFilter, setAdFilter] = useState("");
+  const [quizFilter, setQuizFilter] = useState("");
+  const isQuiz = form.settings.kind === "quiz" || (rows || []).some((r) => r.quiz_score != null);
 
   async function resend(r: LeadFormResponse) {
     setSaving(r.id); setQErr("");
@@ -64,9 +66,22 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
     if (tab === "responses" && adFilter) {
       list = (list as LeadFormResponse[]).filter((r) => adKey(r.source) === adFilter);
     }
+    if (tab === "responses" && quizFilter) {
+      list = (list as LeadFormResponse[]).filter((r) => (r.quiz_result || "—") === quizFilter);
+    }
     if (!t) return list;
     return list.filter((r) => Object.values(r.answers).join(" ").toLowerCase().includes(t));
-  }, [current, q, qf, tab, adFilter]);
+  }, [current, q, qf, tab, adFilter, quizFilter]);
+  // resultados do quiz, do mais frequente pro menos
+  const quizResults = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of rows || []) {
+      if (r.quiz_score == null) continue;
+      const k = r.quiz_result || "—";
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [rows]);
   // anúncios que trouxeram respostas, do que mais trouxe pro que menos
   const ads = useMemo(() => {
     const m = new Map<string, { key: string; label: string; n: number }>();
@@ -107,13 +122,15 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
       return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`;
     };
     const srcCols = ["Origem", "Campanha", "Conjunto", "Anúncio"];
-    const head = tab === "responses" ? ["Data", "Qualificado", ...srcCols, ...cols] : ["Última atividade", "Parou em", ...cols];
+    const quizCols = isQuiz ? ["Pontos do quiz", "Resultado do quiz"] : [];
+    const head = tab === "responses" ? ["Data", "Qualificado", ...quizCols, ...srcCols, ...cols] : ["Última atividade", "Parou em", ...cols];
     const lines = [head.map(cell).join(";")];
     for (const r of filtered) {
       const when = tab === "responses" ? r.created_at : (r as LeadFormPartial).updated_at;
       lines.push([
         when ? new Date(when).toLocaleString("pt-BR") : "",
-        ...(tab === "partials" ? [stoppedAt(r as LeadFormPartial)] : [qualLabel((r as LeadFormResponse).qualified), ...sourceCells((r as LeadFormResponse).source)]),
+        ...(tab === "partials" ? [stoppedAt(r as LeadFormPartial)] : [qualLabel((r as LeadFormResponse).qualified),
+          ...(isQuiz ? quizCells(r as LeadFormResponse) : []), ...sourceCells((r as LeadFormResponse).source)]),
         ...questions.map((f) => r.answers[f.id] || ""),
       ].map(cell).join(";"));
     }
@@ -179,10 +196,18 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
                 {l}<span className="ml-1 font-mono opacity-70">{n ?? 0}</span>
               </button>
             ))}
+            {quizResults.length > 0 && (
+              <select value={quizFilter} onChange={(e) => setQuizFilter(e.target.value)}
+                title="Filtrar pelo resultado do quiz"
+                className="ml-auto max-w-[220px] truncate rounded-lg border border-ink-700 bg-ink-950 px-2 py-1 text-[11px] text-ink-200 outline-none focus:border-wa-500/70">
+                <option value="">Todos os resultados</option>
+                {quizResults.map(([k, n]) => <option key={k} value={k}>{k === "—" ? "Sem resultado" : k} ({n})</option>)}
+              </select>
+            )}
             {ads.length > 1 && (
               <select value={adFilter} onChange={(e) => setAdFilter(e.target.value)}
                 title="Filtrar pelo anúncio de onde o lead veio"
-                className="ml-auto max-w-[280px] truncate rounded-lg border border-ink-700 bg-ink-950 px-2 py-1 text-[11px] text-ink-200 outline-none focus:border-wa-500/70">
+                className={`${quizResults.length ? "" : "ml-auto "}max-w-[280px] truncate rounded-lg border border-ink-700 bg-ink-950 px-2 py-1 text-[11px] text-ink-200 outline-none focus:border-wa-500/70`}>
                 <option value="">Todos os anúncios</option>
                 {ads.map((a) => <option key={a.key} value={a.key}>{a.label} ({a.n})</option>)}
               </select>
@@ -218,6 +243,12 @@ export function FormResponsesModal({ form, onClose, initialTab = "responses" }: 
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-400">
                   <span>#{r.id} · {r.created_at ? new Date(r.created_at).toLocaleString("pt-BR") : ""}</span>
+                  {r.quiz_score != null && (
+                    <span className="rounded-md bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-300"
+                      title="Resultado do quiz na hora do envio">
+                      🏆 {r.quiz_result || "sem resultado"} · {r.quiz_score.toLocaleString("pt-BR")} pts
+                    </span>
+                  )}
                   <QualBadge r={r} fields={form.fields} />
                   <EventBadge r={r} />
                   {r.sheets_status === "sent" && (
@@ -343,6 +374,10 @@ function adLabel(s: FormResponseSource | null | undefined): string {
   if (!s || (!s.ad && !s.campaign && !s.platform)) return "Sem origem (direto/orgânico)";
   if (s.ad) return s.adset ? `${s.ad} · ${s.adset}` : s.ad;
   return s.campaign || `${s.platform}${s.paid ? " (anúncio sem UTM)" : ""}`;
+}
+
+function quizCells(r: LeadFormResponse): string[] {
+  return r.quiz_score == null ? ["", ""] : [String(r.quiz_score).replace(".", ","), r.quiz_result || ""];
 }
 
 function sourceCells(s: FormResponseSource | null | undefined): string[] {
