@@ -21,6 +21,7 @@ import {
 } from '../api'
 import { ContactAttendanceCard } from '../AttendanceParts'
 import { CommercialReportButton } from '../CommercialReport'
+import { KanbanExportModal } from '../KanbanExport'
 import { ContactFormAnswers } from '../forms/ContactFormAnswers'
 import EventPicker, { customEventError } from '../EventPicker'
 import { useLineCustomEvents } from '../lineEvents'
@@ -1581,12 +1582,16 @@ function Kanban({
   rows,
   onMove,
   onOpen,
+  numberId,
 }: {
   rows: CrmContact[]
   onMove: (id: number, stage: CrmStage, extra?: Record<string, number | string>) => Promise<void>
   onOpen: (id: number) => void
+  numberId?: number
 }) {
   const [over, setOver] = useState<CrmStage | null>(null)
+  // coluna aberta na exportação da lista (orçamento, follow-up…)
+  const [exporting, setExporting] = useState<CrmStage | null>(null)
   const { label, stages } = useFunnel()
   // etapa escondida no funil ainda aparece se tiver lead nela (ninguem some do kanban)
   const columns = CRM_STAGES.filter((s) => stages.includes(s) || rows.some((c) => c.stage === s))
@@ -1596,6 +1601,10 @@ function Kanban({
     <div className="flex items-center justify-end">
       <FunnelPicker />
     </div>
+    {exporting && (
+      <KanbanExportModal rows={rows} initial={exporting} visible={columns} label={label}
+        numberId={numberId} onClose={() => setExporting(null)} />
+    )}
     <div className="flex gap-3 overflow-x-auto pb-2">
       {columns.map((stage) => {
         const cards = rows.filter((c) => c.stage === stage)
@@ -1627,7 +1636,16 @@ function Kanban({
                 {label(stage)}
                 {!stages.includes(stage) && <span className="ml-1 font-normal text-ink-500">(escondida)</span>}
               </span>
-              <Badge tone={STAGE_TONE[stage]}>{cards.length}</Badge>
+              <span className="flex items-center gap-1.5">
+                {cards.length > 0 && (
+                  <button type="button" onClick={() => setExporting(stage)}
+                    title="Exportar esta lista (copiar, CSV ou mandar no WhatsApp do cliente)"
+                    className="rounded px-1 text-[13px] leading-none text-ink-500 hover:text-wa-500">
+                    ⤓
+                  </button>
+                )}
+                <Badge tone={STAGE_TONE[stage]}>{cards.length}</Badge>
+              </span>
             </div>
             {total > 0 && (
               <div
@@ -2261,7 +2279,7 @@ export default function CrmNumber({ onChanged }: { onChanged: () => void }) {
         />
       )}
 
-      {view === 'kanban' && <Kanban rows={shown} onMove={move} onOpen={setSelectedId} />}
+      {view === 'kanban' && <Kanban rows={shown} onMove={move} onOpen={setSelectedId} numberId={numberId} />}
 
       {view === 'lista' && (
         <div className="grid gap-4 lg:grid-cols-[1fr_420px]">

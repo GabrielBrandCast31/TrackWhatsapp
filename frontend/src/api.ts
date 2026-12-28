@@ -883,6 +883,13 @@ export const crmApi = {
       method: 'PUT',
       body: JSON.stringify({ events }),
     }),
+  sendListTarget: (numberId: number) =>
+    request<{ phone: string; can_send: boolean }>(`/api/crm/numbers/${numberId}/send-list`),
+  sendList: (numberId: number, to: string, text: string) =>
+    request<{ ok: boolean; to: string }>(`/api/crm/numbers/${numberId}/send-list`, {
+      method: 'POST',
+      body: JSON.stringify({ to, text }),
+    }),
   followupConfig: (numberId: number) => request<FollowupConfig>(`/api/crm/numbers/${numberId}/followup`),
   saveFollowupConfig: (numberId: number, body: FollowupConfig) =>
     request<FollowupConfig>(`/api/crm/numbers/${numberId}/followup`, { method: 'PUT', body: JSON.stringify(body) }),

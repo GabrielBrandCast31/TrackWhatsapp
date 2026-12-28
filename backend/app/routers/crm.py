@@ -178,6 +178,44 @@ async def _cfg(session: AsyncSession, number: WaNumber) -> dict:
     return numbers_service.effective_cfg(await settings_store.load(session), number)
 
 
+class SendListIn(BaseModel):
+    to: str = Field(default="", max_length=40)
+    text: str = Field(min_length=1, max_length=6000)
+
+
+@router.get("/numbers/{number_id}/send-list")
+async def send_list_target(number_id: int, session: AsyncSession = Depends(get_session)):
+    """Numero padrao para mandar a lista exportada: o da propria linha."""
+    from app.forms import line_phone
+
+    number = await _require_number(session, number_id)
+    return {"phone": line_phone(number), "can_send": number.channel == "evolution" and bool(number.evo_instance)}
+
+
+@router.post("/numbers/{number_id}/send-list")
+async def send_list(number_id: int, payload: SendListIn, session: AsyncSession = Depends(get_session)):
+    """Manda a lista do kanban (orcamentos, follow-up...) pelo WhatsApp da linha.
+
+    Vazio = para o numero da propria linha (cai no "Voce" do WhatsApp do cliente).
+    So linha Evolution: na API oficial texto livre fora da janela de 24 h e recusado.
+    """
+    from app import phones
+    from app.forms import line_phone
+
+    number = await _require_number(session, number_id)
+    if number.channel != "evolution" or not number.evo_instance:
+        raise HTTPException(status_code=400, detail="Envio só por linha conectada pela Evolution. Use “Copiar” ou “Abrir no WhatsApp”.")
+    digits = phones.digits(payload.to) or line_phone(number)
+    if len(digits) < 10:
+        raise HTTPException(status_code=400, detail="Informe o número com DDD (a linha ainda não tem número conhecido).")
+    to = phones.to_wa_id(phones.to_e164(digits)) or digits
+    try:
+        await evolution.send_text(await _cfg(session, number), to, payload.text.strip())
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"A linha não conseguiu enviar: {exc}") from exc
+    return {"ok": True, "to": digits}
+
+
 @router.get("/stages")
 async def stages():
     """Etapas na ordem das colunas do kanban."""
