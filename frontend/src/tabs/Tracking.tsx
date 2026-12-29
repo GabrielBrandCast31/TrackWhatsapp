@@ -19,6 +19,7 @@ import {
   type SimulationResult,
 } from '../api'
 import EventPicker, { customEventError } from '../EventPicker'
+import { RevealSecret } from '../RevealSecret'
 import { forgetLineCustomEvents, useLineCustomEvents } from '../lineEvents'
 import { useFunnelConfig } from '../funnel'
 import { useNumber } from '../numberContext'
@@ -181,6 +182,7 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
               placeholder={instance.meta_capi_token__set ? '•••••••• (mantém o atual)' : ''}
               onChange={(e) => setDraft({ ...draft, meta_capi_token: e.target.value })}
             />
+            {instance.meta_capi_token__set && <RevealSecret numberId={instance.id} field="meta_capi_token" />}
           </Field>
           <Field label="Test Event Code (opcional)" hint="Usado só nas regras marcadas como teste.">
             <Input
@@ -234,6 +236,7 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
             placeholder={instance.meta_ads_token__set ? '•••••••• (mantém o atual)' : ''}
             onChange={(e) => setDraft({ ...draft, meta_ads_token: e.target.value })}
           />
+            {instance.meta_ads_token__set && <RevealSecret numberId={instance.id} field="meta_ads_token" />}
         </Field>
 
         <div className="space-y-3 rounded-xl border border-ink-800 bg-ink-950/40 p-3.5">
@@ -271,6 +274,7 @@ function MetaDestination({ instance, onSaved, onConfigured }: {
                 placeholder={instance.meta_app_secret__set ? '•••••••• (mantém a atual)' : ''}
                 onChange={(e) => setDraft({ ...draft, meta_app_secret: e.target.value })}
               />
+            {instance.meta_app_secret__set && <RevealSecret numberId={instance.id} field="meta_app_secret" />}
             </Field>
           </div>
           <div className="flex flex-wrap items-center gap-3">

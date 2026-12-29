@@ -117,6 +117,24 @@ async def main():
         check("admin troca as linhas do nicolas e vale na hora", [l["id"] for l in lines] == [B], lines)
         check("nicolas não mexe em usuários", (await http.get("/api/auth/users", headers=nic)).status_code == 403)
 
+        print("revelar token salvo")
+        async with SessionLocal() as s:
+            n = await s.get(WaNumber, A)
+            n.overrides = {**(n.overrides or {}), "meta_ads_token": "EAAsegredoADS123"}
+            await s.commit()
+        rv = lambda h, key, pw: http.post(f"/api/numbers/{A}/reveal", headers=h, json={"key": key, "password": pw})
+        r = await rv(adm, "meta_ads_token", "senha-errada")
+        check("revelar: senha errada recusa", r.status_code == 403 and "EAA" not in r.text, r.text)
+        r = await rv(adm, "meta_ads_token", "admin-senha-forte")
+        check("revelar: admin com a senha vê o token", r.status_code == 200 and r.json()["value"] == "EAAsegredoADS123"
+              and r.headers.get("cache-control") == "no-store", r.text)
+        r = await rv(nic, "meta_ads_token", "nicolas-senha-1")
+        check("revelar: usuário comum não revela", r.status_code == 403 and "EAA" not in r.text, r.text)
+        r = await rv(adm, "evo_api_key", "admin-senha-forte")
+        check("revelar: campo fora da lista recusa", r.status_code == 400, r.text)
+        r = await rv(adm, "meta_capi_token", "admin-senha-forte")
+        check("revelar: sem token salvo = 404", r.status_code == 404, r.text)
+
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)
 

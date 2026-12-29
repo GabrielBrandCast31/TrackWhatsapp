@@ -554,6 +554,12 @@ export const numbersApi = {
     request<WaNumber>(`/api/numbers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: number, purge = false) =>
     request<void>(`/api/numbers/${id}${qs({ purge })}`, { method: 'DELETE' }),
+  /** credencial salva da linha, em claro (só admin, com a senha de novo) */
+  reveal: (id: number, key: string, password: string) =>
+    request<{ key: string; value: string }>(`/api/numbers/${id}/reveal`, {
+      method: 'POST',
+      body: JSON.stringify({ key, password }),
+    }),
   status: (id: number) => request<ConnectionStatus>(`/api/numbers/${id}/status`),
   subscribe: (id: number) => request<unknown>(`/api/numbers/${id}/subscribe`, { method: 'POST' }),
   sendTest: (id: number, to: string, body: string) =>

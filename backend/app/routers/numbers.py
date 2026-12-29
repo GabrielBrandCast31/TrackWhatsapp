@@ -6,12 +6,13 @@ na Graph API usa a config EFETIVA do numero (`numbers.effective_cfg`), nunca a
 config global crua.
 """
 
+import logging
 import os
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,7 @@ from app.services import whatsapp_cloud
 from app.services.dispatch import enabled_destinations
 
 router = APIRouter(prefix="/api/numbers", tags=["numbers"])
+log = logging.getLogger(__name__)
 
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
 
@@ -466,6 +468,56 @@ async def _resolve(session: AsyncSession, number_id: int | None) -> tuple[WaNumb
 # orfa. Aqui fica so o que conectar um numero precisa — credenciais, webhook,
 # teste — com o mesmo escopo por usuario das linhas da Evolution. E o caminho do
 # numero que vive direto na Cloud API, sem celular pra ler QR code.
+
+# credenciais que o admin pode revelar na tela (pedindo a senha de novo)
+REVEALABLE = {
+    "meta_ads_token": "token de anúncios",
+    "meta_capi_token": "token da API de Conversões",
+    "meta_app_secret": "chave secreta do app",
+    "access_token": "token de acesso da Cloud API",
+    "app_secret": "chave secreta do app (Cloud API)",
+}
+
+
+class RevealIn(BaseModel):
+    key: str = Field(max_length=40)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/{number_id}/reveal")
+async def reveal_secret(
+    number_id: int, payload: RevealIn, request: Request, response: Response,
+    session: AsyncSession = Depends(get_session),
+):
+    """Mostra uma credencial salva da linha. So admin, e com a senha dele de novo:
+    sessao esquecida aberta num computador nao basta para copiar o token."""
+    from app import auth
+
+    user = access.current_user()
+    if user is None or user.role != "admin":
+        raise HTTPException(status_code=403, detail="Só administradores podem revelar tokens.")
+    if payload.key not in REVEALABLE:
+        raise HTTPException(status_code=400, detail="Campo que não pode ser revelado.")
+    auth.throttle_check(request, user.username)
+    if not auth.verify_password(payload.password, user.password_hash):
+        auth.throttle_fail(request, user.username)
+        raise HTTPException(status_code=403, detail="Senha incorreta.")
+    auth.throttle_reset(request, user.username)
+    access.ensure_number(number_id)
+    number = await session.get(WaNumber, number_id)
+    if number is None:
+        raise HTTPException(status_code=404, detail="Linha não encontrada.")
+    if payload.key in ("access_token", "app_secret"):
+        value = getattr(number, payload.key) or ""
+    else:
+        value = str((number.overrides or {}).get(payload.key) or "")
+    if not value:
+        raise HTTPException(status_code=404, detail=f"Nenhum {REVEALABLE[payload.key]} salvo nesta linha.")
+    # quem viu o que (nunca o valor)
+    log.warning("credencial revelada: linha %s, campo %s, por %s", number_id, payload.key, user.username)
+    response.headers["Cache-Control"] = "no-store"
+    return {"key": payload.key, "value": value}
+
 
 lines_router = APIRouter(prefix="/api/cloud", tags=["cloud"])
 

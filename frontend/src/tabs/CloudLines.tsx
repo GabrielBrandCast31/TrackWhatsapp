@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { cloudLinesApi, type WaNumber } from '../api'
+import { RevealSecret } from '../RevealSecret'
 import { useNumber } from '../numberContext'
 import { Badge, Banner, Button, Card, Copy, Empty, Field, Input, when } from '../ui'
 
@@ -77,6 +78,7 @@ function LineForm({
           }
         >
           <Input type="password" value={draft.access_token} onChange={set('access_token')} placeholder="EAAG…" />
+          {line?.access_token__set && <RevealSecret numberId={line.id} field="access_token" />}
         </Field>
         <Field
           label="App Secret (opcional)"
@@ -87,6 +89,7 @@ function LineForm({
           }
         >
           <Input type="password" value={draft.app_secret} onChange={set('app_secret')} />
+          {line?.app_secret__set && <RevealSecret numberId={line.id} field="app_secret" />}
         </Field>
         <Field label="Observação">
           <Input value={draft.note} onChange={set('note')} />
