@@ -245,12 +245,14 @@ async def report(number_id: int, cfg: dict, token: str, *, since: str | None, un
         accs = _store(("acc", tkey), await accounts(cfg, token))
     if not accs:
         raise FollowerError("O token desta linha não enxerga nenhuma conta de anúncios.")
-    if fixed and fixed not in {a["id"] for a in accs}:
-        fixed = None    # conta fixada que o token nao ve mais
+    # conta fixada que o token nao ve mais: so o admin "solta" (para escolher outra);
+    # quem nao e admin fica sem nada ate fixarem de novo — nunca cai na outra conta
+    if is_admin and fixed and fixed not in {a["id"] for a in accs}:
+        fixed = None
     allowed = visible_accounts(accs, fixed, is_admin)
     if not allowed:
-        raise FollowerError("O token desta linha enxerga mais de uma conta de anúncios: "
-                            "um administrador precisa escolher a conta desta linha nesta tela.")
+        raise FollowerError("Um administrador precisa escolher a conta de anúncios desta linha nesta tela "
+                            "(o token enxerga mais de uma conta, ou a conta fixada não aparece mais).")
     by_id = {a["id"]: a for a in allowed}
     account = account or (fixed if fixed in by_id else None)
     if account and account not in by_id:

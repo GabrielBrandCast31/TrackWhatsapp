@@ -150,6 +150,13 @@ async def main():
         check("admin pode olhar a outra", r.status_code == 200 and r.json()["account"] == "act_2")
         r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=h)
         check("admin abre na conta fixada", r.json()["account"] == "act_1" and r.json()["fixed_account"] == "act_1")
+        # a conta fixada some do token e sobra so uma (de outro cliente)
+        accs[:] = [{"id": "act_2", "name": "Outro cliente", "currency": "BRL", "active": True}]
+        fm._cache.clear()
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=op)
+        check("fixada sumiu: operador nao cai na outra conta", r.status_code == 400, r.text)
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=h)
+        check("fixada sumiu: admin ve para escolher", r.status_code == 200 and r.json()["fixed_account"] is None)
         r = await c.put(f"/api/meta/lines/{com_id}/followers/account", headers=h, json={"account_id": None})
         check("soltar a conta", r.status_code == 200 and r.json()["account_id"] is None)
         async with SessionLocal() as s:
@@ -160,6 +167,7 @@ async def main():
     a1, a2 = {"id": "a1"}, {"id": "a2"}
     check("uma conta so: todos veem", fm.visible_accounts([a1], None, False) == [a1])
     check("fixada some do token: nada", fm.visible_accounts([a2], "a1", False) == [])
+    check("fixada some, sobra uma: nada", fm.visible_accounts([a2], "a1", False) == [] and fm.visible_accounts([a2], None, False) == [a2])
 
 
 asyncio.run(main())
