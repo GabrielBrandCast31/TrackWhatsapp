@@ -19,6 +19,7 @@ import {
   IconShield,
   IconTarget,
   IconTrending,
+  IconUserPlus,
   IconUsers,
   Logo,
 } from './icons'
@@ -31,6 +32,7 @@ import Attribution from './tabs/Attribution'
 import Campaigns from './tabs/Campaigns'
 import Conversions from './tabs/Conversions'
 import Demands from './tabs/Demands'
+import Followers from './tabs/Followers'
 import Forms from './tabs/Forms'
 import CrmCloud from './tabs/CrmCloud'
 import CrmNumber from './tabs/CrmNumber'
@@ -51,6 +53,7 @@ const TABS = [
   { id: 'crmcloud', label: 'CRM Cloud API', hint: 'Conversas da API oficial, com a origem', Icon: IconBoard },
   { id: 'instances', label: 'Conexão', hint: 'Evolution (QR) ou Cloud API', Icon: IconPlug },
   { id: 'tracking', label: 'Rastreamento', hint: 'Pixel, regras e ctwa_clid', Icon: IconRadar },
+  { id: 'followers', label: 'Seguidores', hint: 'Custo por visita ao perfil e por seguidor', Icon: IconUserPlus },
   { id: 'attribution', label: 'Atribuição', hint: 'Anúncio × conversa', Icon: IconTarget },
   { id: 'leads', label: 'Leads', hint: 'Base de contatos', Icon: IconUsers },
   { id: 'conversions', label: 'Conversões', hint: 'Envios ao Meta', Icon: IconTrending },
@@ -329,7 +332,7 @@ function Shell() {
             </div>
 
             {/* super admin e demandas têm os próprios números no topo */}
-            {stats && active.id !== 'superadmin' && active.id !== 'demands' && (
+            {stats && active.id !== 'superadmin' && active.id !== 'demands' && active.id !== 'followers' && (
               <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
                 <Stat label="Jornadas no site" value={stats.journeys ?? 0} />
                 <Stat label="Cliques no WhatsApp" value={stats.whatsapp_clicks ?? 0} />
@@ -347,6 +350,7 @@ function Shell() {
             {tab === 'instances' && <Instances onChanged={refresh} />}
             {tab === 'tracking' && <Tracking onChanged={refresh} />}
             {tab === 'attribution' && <Attribution />}
+            {tab === 'followers' && <Followers />}
             {tab === 'crm' && <CrmNumber onChanged={refresh} />}
             {tab === 'crmcloud' && <CrmCloud onChanged={refresh} />}
             {tab === 'campaigns' && <Campaigns />}

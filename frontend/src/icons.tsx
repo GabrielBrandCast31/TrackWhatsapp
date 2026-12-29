@@ -77,6 +77,17 @@ export function IconUsers(p: Props) {
   )
 }
 
+/** Seguidores — pessoa com sinal de mais. */
+export function IconUserPlus(p: Props) {
+  return (
+    <Svg {...p}>
+      <circle cx="10" cy="8" r="3.4" />
+      <path d="M3.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M19 8v6M16 11h6" />
+    </Svg>
+  )
+}
+
 /** Conversões — curva subindo. */
 export function IconTrending(p: Props) {
   return (

@@ -1543,7 +1543,49 @@ export type MetaLead = {
   created_at: string
 }
 
+export type FollowerMetrics = {
+  spend: number
+  impressions: number
+  visits: number
+  follows: number
+  page_likes: number
+  cost_per_visit: number | null
+  cost_per_follow: number | null
+  follow_rate: number | null
+  cpm: number | null
+}
+export type FollowerAdset = FollowerMetrics & { id: string; name: string; goal: string | null; goal_label: string | null }
+export type FollowerCampaign = FollowerMetrics & {
+  id: string
+  name: string
+  objective: string | null
+  goals: string[]
+  follower_goal: boolean
+  account_id: string | null
+  adsets: FollowerAdset[]
+}
+export type FollowerReport = {
+  since: string
+  until: string
+  totals: FollowerMetrics
+  daily: (FollowerMetrics & { date: string })[]
+  campaigns: FollowerCampaign[]
+  accounts: { id: string; name: string; currency: string; active: boolean }[]
+  account: string | null
+  accounts_with_data: string[]
+  currency: string | null
+  all: boolean
+  fetched_at: number
+}
+
 export const metaApi = {
+  followers: (numberId: number, q: { since: string; until: string; account?: string; all?: boolean; refresh?: boolean }) => {
+    const p = new URLSearchParams({ since: q.since, until: q.until })
+    if (q.account) p.set('account', q.account)
+    if (q.all) p.set('all', '1')
+    if (q.refresh) p.set('refresh', '1')
+    return request<FollowerReport>(`/api/meta/lines/${numberId}/followers?${p}`)
+  },
   status: () => request<MetaStatus>('/api/meta/status'),
   start: (purpose: 'connect' | 'link', numberId?: number, rerequest = false) =>
     request<{ url: string }>('/api/meta/oauth/start', {

@@ -30,7 +30,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import access, auth, meta_leads
+from app import access, auth, follower_metrics, meta_leads, settings_store
+from app import numbers as numbers_service
 from app.db import SessionLocal, get_session
 from app.models import MetaConnection, MetaLead, User, WaNumber
 from app.routers.auth import serialize as serialize_user
@@ -195,6 +196,32 @@ async def unlink(user: User = Depends(auth.require_user), session: AsyncSession 
 async def _lead_count(session: AsyncSession, number_id: int) -> int:
     stmt = select(func.count(MetaLead.id)).where(MetaLead.wa_number_id == number_id)
     return (await session.execute(stmt)).scalar_one()
+
+
+@router.get("/lines/{number_id}/followers")
+async def followers(
+    number_id: int,
+    since: str | None = None,
+    until: str | None = None,
+    account: str | None = None,
+    all: bool = False,
+    refresh: bool = False,
+    session: AsyncSession = Depends(get_session),
+):
+    """Gasto, visitas ao perfil e novos seguidores das campanhas de seguidores da linha."""
+    number = await _line(session, number_id)
+    conn = await _conn(session, number_id)
+    conn_token = conn.access_token if conn is not None and not _expired(conn) else None
+    token = follower_metrics.line_token(number.overrides or {}, conn_token)
+    cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
+    try:
+        return await follower_metrics.report(
+            number.id, cfg, token, since=since, until=until, account=account or None,
+            all_campaigns=all, refresh=refresh,
+        )
+    except follower_metrics.FollowerError as exc:
+        raise HTTPException(status_code=502 if "code" in str(exc) or "Graph" in str(exc) else 400,
+                            detail=str(exc))
 
 
 @router.get("/lines/{number_id}")
