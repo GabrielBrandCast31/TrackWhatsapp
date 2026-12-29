@@ -204,7 +204,12 @@ async def _followers_ctx(session: AsyncSession, number_id: int):
     conn_token = conn.access_token if conn is not None and not _expired(conn) else None
     token = follower_metrics.line_token(number.overrides or {}, conn_token)
     cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
-    fixed = (number.overrides or {}).get(follower_metrics.ACCOUNT_KEY) or (conn.ad_account_id if conn else None)
+    # a conta que vale para quem nao e admin e so a fixada por admin nesta tela; a da
+    # conexao OAuth (escolhida por quem conectou, qualquer perfil) e so sugestao do admin
+    fixed = (number.overrides or {}).get(follower_metrics.ACCOUNT_KEY)
+    user = access.current_user()
+    if not fixed and user is not None and user.role == "admin" and conn is not None:
+        fixed = conn.ad_account_id
     return number, token, cfg, fixed
 
 
