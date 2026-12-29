@@ -57,6 +57,8 @@ from app.routers import superadmin as superadmin_router
 from app.routers import webhook as webhook_router
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+# o httpx loga cada URL em INFO — e chamada da Graph leva o token na query
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="Rastreador de Jornada do Lead", version="0.2.0")
 

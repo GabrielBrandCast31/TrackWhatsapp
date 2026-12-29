@@ -18,6 +18,7 @@ So o token DA PROPRIA LINHA e usado: o global da agencia enxerga as contas de
 todos os clientes.
 """
 
+import hashlib
 import json
 import time
 from collections import defaultdict
@@ -44,6 +45,7 @@ FIELDS = (
 MAX_DAYS = 366
 MAX_ROWS = 20000
 CACHE_TTL = 300
+ACCOUNT_KEY = "followers_ad_account_id"   # em WaNumber.overrides: a conta fixada da linha
 
 _cache: dict[tuple, tuple[float, dict]] = {}
 
@@ -142,24 +144,38 @@ def aggregate(rows: list[dict], start: date, end: date) -> dict:
     return {"totals": _metrics(*tot), "daily": daily, "campaigns": campaigns}
 
 
-async def _get(client: httpx.AsyncClient, url: str, params: dict | None, cfg: dict, token: str) -> dict:
+def _cached(key: tuple, refresh: bool):
+    hit = _cache.get(key)
+    if hit and not refresh and time.monotonic() - hit[0] < CACHE_TTL:
+        return hit[1]
+    return None
+
+
+def _store(key: tuple, value):
+    if len(_cache) > 300:
+        _cache.clear()
+    _cache[key] = (time.monotonic(), value)
+    return value
+
+
+async def _get(client: httpx.AsyncClient, url: str, params: dict, cfg: dict, token: str) -> dict:
+    """GET na Graph com o token no cabecalho: URL com token acaba em log (httpx, proxy)."""
+    headers = {"Authorization": f"Bearer {token}"}
+
     async def once(p):
         try:
-            resp = await client.get(url, params=p)
+            resp = await client.get(url, params=p, headers=headers)
         except httpx.HTTPError as exc:
-            raise FollowerError(f"Não consegui falar com a Graph API: {exc}") from exc
+            raise FollowerError(f"Não consegui falar com a Graph API: {type(exc).__name__}") from exc
         try:
             return resp.json()
         except ValueError as exc:
             raise FollowerError(f"Resposta inválida da Graph API (HTTP {resp.status_code}).") from exc
 
-    if params is None:          # url "next" da paginacao ja traz token e prova
-        body = await once(None)
-    else:
-        proof = meta_app.proof_params(cfg, token)
-        body = await once({**params, "access_token": token, **proof})
-        if proof and meta_app.is_proof_error(body):
-            body = await once({**params, "access_token": token})
+    proof = meta_app.proof_params(cfg, token)
+    body = await once({**params, **proof})
+    if proof and meta_app.is_proof_error(body):
+        body = await once(params)
     if isinstance(body, dict) and "error" in body:
         err = body["error"] or {}
         msg = err.get("error_user_msg") or err.get("message") or "Erro desconhecido."
@@ -191,41 +207,65 @@ async def insights(cfg: dict, token: str, account_id: str, start: date, end: dat
         )
     rows: list[dict] = []
     async with httpx.AsyncClient(timeout=60) as client:
-        body = await _get(client, f"{GRAPH}/{version}/{account_id}/insights", params, cfg, token)
         while True:
+            body = await _get(client, f"{GRAPH}/{version}/{account_id}/insights", params, cfg, token)
             rows.extend(body.get("data") or [])
-            nxt = (body.get("paging") or {}).get("next")
-            if not nxt or len(rows) >= MAX_ROWS:
+            paging = body.get("paging") or {}
+            after = (paging.get("cursors") or {}).get("after")
+            # pagina pelo cursor (nao pela url `next`, que traz o token embutido)
+            if not paging.get("next") or not after or len(rows) >= MAX_ROWS:
                 return rows
-            body = await _get(client, nxt, None, cfg, token)
+            params = {**params, "after": after}
+
+
+def visible_accounts(accs: list[dict], fixed: str | None, is_admin: bool) -> list[dict]:
+    """Contas que esta pessoa pode consultar pela linha.
+
+    O token da linha pode enxergar contas de outros clientes (usuario do sistema da
+    agencia). Por isso quem nao e admin so ve a conta fixada na linha — ou a unica
+    que o token enxerga. O admin ve todas, para escolher qual fixar.
+    """
+    if is_admin:
+        return accs
+    if fixed:
+        return [a for a in accs if a["id"] == fixed]
+    return accs if len(accs) == 1 else []
 
 
 async def report(number_id: int, cfg: dict, token: str, *, since: str | None, until: str | None,
-                 account: str | None, all_campaigns: bool, refresh: bool = False) -> dict:
+                 account: str | None, all_campaigns: bool, fixed: str | None = None,
+                 is_admin: bool = False, refresh: bool = False) -> dict:
     if not token:
         raise FollowerError("Sem token de anúncios nesta linha: preencha em Rastreamento → Meta (precisa de ads_read).")
     start, end = period(since, until)
-    key = (number_id, token[-8:], account or "", start, end, all_campaigns)
-    hit = _cache.get(key)
-    if hit and not refresh and time.monotonic() - hit[0] < CACHE_TTL:
-        return hit[1]
 
-    accs = await accounts(cfg, token)
+    tkey = hashlib.sha256(token.encode()).hexdigest()[:16]
+    accs = _cached(("acc", tkey), refresh)
+    if accs is None:
+        accs = _store(("acc", tkey), await accounts(cfg, token))
     if not accs:
         raise FollowerError("O token desta linha não enxerga nenhuma conta de anúncios.")
-    by_id = {a["id"]: a for a in accs}
+    if fixed and fixed not in {a["id"] for a in accs}:
+        fixed = None    # conta fixada que o token nao ve mais
+    allowed = visible_accounts(accs, fixed, is_admin)
+    if not allowed:
+        raise FollowerError("O token desta linha enxerga mais de uma conta de anúncios: "
+                            "um administrador precisa escolher a conta desta linha nesta tela.")
+    by_id = {a["id"]: a for a in allowed}
+    account = account or (fixed if fixed in by_id else None)
     if account and account not in by_id:
-        raise FollowerError("Conta de anúncios fora do alcance do token desta linha.")
-    chosen = [by_id[account]] if account else accs
+        raise FollowerError("Conta de anúncios fora do alcance desta linha.")
+    chosen = [by_id[account]] if account else allowed
 
     rows: list[dict] = []
     per_account: dict[str, int] = {}
     for acc in chosen:
-        got = await insights(cfg, token, acc["id"], start, end, all_campaigns)
-        for r in got:
-            r["_account"] = acc["id"]
+        key = ("ins", tkey, acc["id"], start, end, all_campaigns)
+        got = _cached(key, refresh)
+        if got is None:
+            got = _store(key, await insights(cfg, token, acc["id"], start, end, all_campaigns))
         per_account[acc["id"]] = len(got)
-        rows.extend(got)
+        rows.extend({**r, "_account": acc["id"]} for r in got)
 
     out = aggregate(rows, start, end)
     camp_acc = {r.get("campaign_id"): r["_account"] for r in rows}
@@ -235,14 +275,21 @@ async def report(number_id: int, cfg: dict, token: str, *, since: str | None, un
     out.update({
         "since": start.isoformat(),
         "until": end.isoformat(),
-        "accounts": accs,
+        "accounts": allowed,
         "account": account,
+        "fixed_account": fixed,
+        "can_choose": is_admin,
         "accounts_with_data": [a for a, n in per_account.items() if n],
         "currency": currencies.pop() if len(currencies) == 1 else None,
         "all": all_campaigns,
         "fetched_at": int(time.time()),
     })
-    if len(_cache) > 200:
-        _cache.clear()
-    _cache[key] = (time.monotonic(), out)
     return out
+
+
+async def check_account(cfg: dict, token: str, account_id: str) -> dict:
+    """A conta existe no alcance do token? Usado ao fixar a conta da linha."""
+    for a in await accounts(cfg, token):
+        if a["id"] == account_id:
+            return a
+    raise FollowerError("Conta de anúncios fora do alcance do token desta linha.")

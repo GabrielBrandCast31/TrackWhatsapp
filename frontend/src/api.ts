@@ -1572,6 +1572,8 @@ export type FollowerReport = {
   campaigns: FollowerCampaign[]
   accounts: { id: string; name: string; currency: string; active: boolean }[]
   account: string | null
+  fixed_account: string | null
+  can_choose: boolean
   accounts_with_data: string[]
   currency: string | null
   all: boolean
@@ -1586,6 +1588,11 @@ export const metaApi = {
     if (q.refresh) p.set('refresh', '1')
     return request<FollowerReport>(`/api/meta/lines/${numberId}/followers?${p}`)
   },
+  fixFollowersAccount: (numberId: number, accountId: string | null) =>
+    request<{ account_id: string | null }>(`/api/meta/lines/${numberId}/followers/account`, {
+      method: 'PUT',
+      body: JSON.stringify({ account_id: accountId }),
+    }),
   status: () => request<MetaStatus>('/api/meta/status'),
   start: (purpose: 'connect' | 'link', numberId?: number, rerequest = false) =>
     request<{ url: string }>('/api/meta/oauth/start', {

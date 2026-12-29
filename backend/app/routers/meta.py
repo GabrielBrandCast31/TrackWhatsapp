@@ -198,6 +198,21 @@ async def _lead_count(session: AsyncSession, number_id: int) -> int:
     return (await session.execute(stmt)).scalar_one()
 
 
+async def _followers_ctx(session: AsyncSession, number_id: int):
+    number = await _line(session, number_id)
+    conn = await _conn(session, number_id)
+    conn_token = conn.access_token if conn is not None and not _expired(conn) else None
+    token = follower_metrics.line_token(number.overrides or {}, conn_token)
+    cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
+    fixed = (number.overrides or {}).get(follower_metrics.ACCOUNT_KEY) or (conn.ad_account_id if conn else None)
+    return number, token, cfg, fixed
+
+
+def _follower_error(exc: follower_metrics.FollowerError) -> HTTPException:
+    msg = str(exc)
+    return HTTPException(status_code=502 if "(code " in msg or "Graph" in msg else 400, detail=msg)
+
+
 @router.get("/lines/{number_id}/followers")
 async def followers(
     number_id: int,
@@ -209,19 +224,42 @@ async def followers(
     session: AsyncSession = Depends(get_session),
 ):
     """Gasto, visitas ao perfil e novos seguidores das campanhas de seguidores da linha."""
-    number = await _line(session, number_id)
-    conn = await _conn(session, number_id)
-    conn_token = conn.access_token if conn is not None and not _expired(conn) else None
-    token = follower_metrics.line_token(number.overrides or {}, conn_token)
-    cfg = numbers_service.effective_cfg(await settings_store.load(session), number)
+    number, token, cfg, fixed = await _followers_ctx(session, number_id)
+    user = access.current_user()
     try:
         return await follower_metrics.report(
             number.id, cfg, token, since=since, until=until, account=account or None,
-            all_campaigns=all, refresh=refresh,
+            all_campaigns=all, fixed=fixed, is_admin=bool(user and user.role == "admin"), refresh=refresh,
         )
     except follower_metrics.FollowerError as exc:
-        raise HTTPException(status_code=502 if "code" in str(exc) or "Graph" in str(exc) else 400,
-                            detail=str(exc))
+        raise _follower_error(exc)
+
+
+class FollowerAccountIn(BaseModel):
+    account_id: str | None = None
+
+
+@router.put("/lines/{number_id}/followers/account")
+async def fix_followers_account(
+    number_id: int,
+    payload: FollowerAccountIn,
+    session: AsyncSession = Depends(get_session),
+    _admin: User = Depends(auth.require_admin),
+):
+    """Fixa a conta de anuncios que a linha mostra em Seguidores (so admin). Vazio = solta."""
+    number, token, cfg, _ = await _followers_ctx(session, number_id)
+    overrides = dict(number.overrides or {})
+    if payload.account_id:
+        try:
+            acc = await follower_metrics.check_account(cfg, token, payload.account_id)
+        except follower_metrics.FollowerError as exc:
+            raise _follower_error(exc)
+        overrides[follower_metrics.ACCOUNT_KEY] = acc["id"]
+    else:
+        overrides.pop(follower_metrics.ACCOUNT_KEY, None)
+    number.overrides = overrides
+    await session.commit()
+    return {"account_id": overrides.get(follower_metrics.ACCOUNT_KEY)}
 
 
 @router.get("/lines/{number_id}")

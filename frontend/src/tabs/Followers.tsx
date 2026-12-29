@@ -26,8 +26,6 @@ const CHART: Record<ChartKey, { label: string; money?: boolean }> = {
   cost_per_follow: { label: 'Custo por seguidor', money: true },
 }
 
-const ACCOUNT_KEY = 'wa.followers.account.'
-
 function iso(d: Date) {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
@@ -246,12 +244,7 @@ export default function Followers() {
   const [metric, setMetric] = useState<ChartKey>('follows')
 
   useEffect(() => {
-    if (numberId === undefined) return
-    try {
-      setAccount(localStorage.getItem(ACCOUNT_KEY + numberId) ?? '')
-    } catch {
-      setAccount('')
-    }
+    setAccount('')
     setRep(null)
   }, [numberId])
 
@@ -276,12 +269,18 @@ export default function Followers() {
     load()
   }, [load])
 
-  const pickAccount = (v: string) => {
-    setAccount(v)
+  const [fixing, setFixing] = useState(false)
+  const fixAccount = async (id: string | null) => {
+    if (numberId === undefined) return
+    setFixing(true)
     try {
-      if (numberId !== undefined) localStorage.setItem(ACCOUNT_KEY + numberId, v)
-    } catch {
-      // sem storage: vale só pra sessão
+      await metaApi.fixFollowersAccount(numberId, id)
+      setAccount(id ?? '')
+      await load(false)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setFixing(false)
     }
   }
 
@@ -347,17 +346,31 @@ export default function Followers() {
           {rep && rep.accounts.length > 1 && (
             <label className="min-w-[220px] text-xs text-ink-500">
               Conta de anúncios
-              <Select value={account} onChange={(e) => pickAccount(e.target.value)}>
-                <option value="">Todas ({rep.accounts.length})</option>
+              <Select value={rep.account ?? ''} onChange={(e) => setAccount(e.target.value)}>
+                {!rep.fixed_account && <option value="">Todas ({rep.accounts.length})</option>}
                 {rep.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
+                    {a.id === rep.fixed_account ? ' (fixada)' : ''}
                     {rep.accounts_with_data.includes(a.id) ? ' •' : ''}
                     {a.active ? '' : ' (inativa)'}
                   </option>
                 ))}
               </Select>
             </label>
+          )}
+          {rep?.can_choose && rep.accounts.length > 1 && (
+            <div className="pb-0.5">
+              {rep.account && rep.account !== rep.fixed_account ? (
+                <Button size="sm" onClick={() => fixAccount(rep.account)} disabled={fixing}>
+                  Fixar esta conta na linha
+                </Button>
+              ) : rep.fixed_account ? (
+                <Button size="sm" onClick={() => fixAccount(null)} disabled={fixing}>
+                  Soltar conta fixada
+                </Button>
+              ) : null}
+            </div>
           )}
           <div className="pb-1.5">
             <Toggle
@@ -372,6 +385,8 @@ export default function Followers() {
             ? 'Mostrando todas as campanhas que gastaram no período — visitas e seguidores que elas também trouxeram.'
             : 'Só conjuntos otimizados para visitas ao perfil, perfil e Página ou curtidas na Página.'}{' '}
           Os números usam o token de anúncios desta linha e podem levar algumas horas para fechar no Meta.
+          {rep?.can_choose && rep.accounts.length > 1 && !rep.fixed_account &&
+            ' O token enxerga mais de uma conta: fixe a conta do cliente para quem não é admin conseguir ver esta tela.'}
         </p>
       </Card>
 

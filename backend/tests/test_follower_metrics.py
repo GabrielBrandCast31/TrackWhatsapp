@@ -87,9 +87,11 @@ async def main():
 
     calls = []
 
+    accs = [{"id": "act_1", "name": "Conta", "currency": "BRL", "active": True}]
+
     async def fake_accounts(cfg, token):
         calls.append(("acc", token))
-        return [{"id": "act_1", "name": "Conta", "currency": "BRL", "active": True}]
+        return list(accs)
 
     async def fake_insights(cfg, token, account_id, start, end, all_campaigns):
         calls.append(("ins", account_id, all_campaigns))
@@ -119,6 +121,45 @@ async def main():
         check("conta de fora recusada", r.status_code == 400, r.text)
         r = await c.get("/api/meta/lines/9999/followers", headers=h)
         check("linha inexistente 404", r.status_code == 404)
+
+        # token que enxerga conta de outro cliente
+        accs.append({"id": "act_2", "name": "Outro cliente", "currency": "BRL", "active": True})
+        fm._cache.clear()
+        r = await c.post("/api/auth/users", headers=h, json={"username": "operador", "password": "op-senha-forte-1",
+                                                             "role": "user", "number_ids": [com_id]})
+        check("cria operador", r.status_code == 201, r.text)
+        r = await c.post("/api/auth/login", json={"username": "operador", "password": "op-senha-forte-1"})
+        op = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=op)
+        check("operador: varias contas sem conta fixada = 400", r.status_code == 400 and "administrador" in r.json()["detail"], r.text)
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=h)
+        check("admin ve as duas contas", r.status_code == 200 and len(r.json()["accounts"]) == 2 and r.json()["can_choose"])
+        r = await c.put(f"/api/meta/lines/{com_id}/followers/account", headers=op, json={"account_id": "act_1"})
+        check("operador nao fixa conta", r.status_code == 403)
+        r = await c.put(f"/api/meta/lines/{com_id}/followers/account", headers=h, json={"account_id": "act_9"})
+        check("fixar conta fora do token = 400", r.status_code == 400, r.text)
+        r = await c.put(f"/api/meta/lines/{com_id}/followers/account", headers=h, json={"account_id": "act_1"})
+        check("admin fixa act_1", r.status_code == 200 and r.json()["account_id"] == "act_1", r.text)
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=op)
+        b = r.json()
+        check("operador so ve a conta fixada", r.status_code == 200 and [a["id"] for a in b["accounts"]] == ["act_1"]
+              and b["account"] == "act_1" and not b["can_choose"], r.text)
+        r = await c.get(f"/api/meta/lines/{com_id}/followers?account=act_2", headers=op)
+        check("operador nao pede a outra conta", r.status_code == 400, r.text)
+        r = await c.get(f"/api/meta/lines/{com_id}/followers?account=act_2", headers=h)
+        check("admin pode olhar a outra", r.status_code == 200 and r.json()["account"] == "act_2")
+        r = await c.get(f"/api/meta/lines/{com_id}/followers", headers=h)
+        check("admin abre na conta fixada", r.json()["account"] == "act_1" and r.json()["fixed_account"] == "act_1")
+        r = await c.put(f"/api/meta/lines/{com_id}/followers/account", headers=h, json={"account_id": None})
+        check("soltar a conta", r.status_code == 200 and r.json()["account_id"] is None)
+        async with SessionLocal() as s:
+            n = await s.get(WaNumber, com_id)
+            check("token continua salvo", n.overrides.get("meta_ads_token") == "EAAteste")
+
+    # visible_accounts puro
+    a1, a2 = {"id": "a1"}, {"id": "a2"}
+    check("uma conta so: todos veem", fm.visible_accounts([a1], None, False) == [a1])
+    check("fixada some do token: nada", fm.visible_accounts([a2], "a1", False) == [])
 
 
 asyncio.run(main())
