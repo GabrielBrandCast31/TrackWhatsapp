@@ -134,6 +134,17 @@ async def main():
         check("revelar: campo fora da lista recusa", r.status_code == 400, r.text)
         r = await rv(adm, "meta_capi_token", "admin-senha-forte")
         check("revelar: sem token salvo = 404", r.status_code == 404, r.text)
+        from app import auth as _auth
+        for i in range(_auth.MAX_FAILS):
+            await http.post(f"/api/numbers/{A}/reveal", headers={**adm, "X-Forwarded-For": f"10.0.0.{i}"},
+                            json={"key": "meta_ads_token", "password": f"chute-{i}"})
+        r = await http.post(f"/api/numbers/{A}/reveal", headers={**adm, "X-Forwarded-For": "10.9.9.9"},
+                            json={"key": "meta_ads_token", "password": "admin-senha-forte"})
+        check("revelar: limite por usuário, trocar o IP não ajuda", r.status_code == 429, r.status_code)
+        _auth.user_throttle_reset(1)
+        me = (await http.get("/api/auth/me", headers=adm)).json()
+        r = await http.patch(f"/api/auth/users/{me.get('id') or me.get('user', {}).get('id')}", headers=adm, json={"password": "nova-senha-forte-1"})
+        check("admin não troca a própria senha sem a atual", r.status_code == 400, r.text)
 
     print(f"\n{ok} ok, {fail} falha(s)")
     sys.exit(1 if fail else 0)

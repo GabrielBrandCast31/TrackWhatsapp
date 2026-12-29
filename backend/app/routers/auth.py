@@ -136,8 +136,11 @@ async def change_password(
     session: AsyncSession = Depends(get_session),
 ):
     """Troca a propria senha. Derruba as outras sessoes: o `pv` do token muda."""
+    auth.user_throttle_check(user.id)
     if not auth.verify_password(payload.current_password, user.password_hash):
+        auth.user_throttle_fail(user.id)
         raise HTTPException(status_code=400, detail="Senha atual incorreta.")
+    auth.user_throttle_reset(user.id)
     problem = auth.password_problem(payload.new_password)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
@@ -251,6 +254,10 @@ async def patch_user(
         )
 
     if "password" in data and data["password"]:
+        # a propria senha so muda pela rota que pede a senha atual: sessao roubada
+        # nao pode trocar a senha e depois usar a nova para revelar tokens
+        if user.id == admin.id:
+            raise HTTPException(status_code=400, detail="Para trocar a sua própria senha use “Minha conta” (pede a senha atual).")
         problem = auth.password_problem(data["password"])
         if problem:
             raise HTTPException(status_code=400, detail=problem)

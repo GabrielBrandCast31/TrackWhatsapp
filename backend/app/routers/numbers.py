@@ -11,7 +11,7 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -486,7 +486,7 @@ class RevealIn(BaseModel):
 
 @router.post("/{number_id}/reveal")
 async def reveal_secret(
-    number_id: int, payload: RevealIn, request: Request, response: Response,
+    number_id: int, payload: RevealIn, response: Response,
     session: AsyncSession = Depends(get_session),
 ):
     """Mostra uma credencial salva da linha. So admin, e com a senha dele de novo:
@@ -498,11 +498,11 @@ async def reveal_secret(
         raise HTTPException(status_code=403, detail="Só administradores podem revelar tokens.")
     if payload.key not in REVEALABLE:
         raise HTTPException(status_code=400, detail="Campo que não pode ser revelado.")
-    auth.throttle_check(request, user.username)
+    auth.user_throttle_check(user.id)
     if not auth.verify_password(payload.password, user.password_hash):
-        auth.throttle_fail(request, user.username)
+        auth.user_throttle_fail(user.id)
         raise HTTPException(status_code=403, detail="Senha incorreta.")
-    auth.throttle_reset(request, user.username)
+    auth.user_throttle_reset(user.id)
     access.ensure_number(number_id)
     number = await session.get(WaNumber, number_id)
     if number is None:

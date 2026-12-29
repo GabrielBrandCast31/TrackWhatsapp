@@ -304,5 +304,28 @@ def throttle_reset(request: Request, username: str) -> None:
     _FAILS.pop(_key(request, username), None)
 
 
+# Senha de novo com a sessao ja aberta (revelar token, trocar a propria senha):
+# limite por USUARIO, sem IP — o X-Forwarded-For e do cliente e daria para
+# trocar a cada tentativa. Quem tem a sessao so tem MAX_FAILS chutes na janela.
+_USER_FAILS: dict[int, list[float]] = {}
+
+
+def user_throttle_check(user_id: int) -> None:
+    now = time.time()
+    tries = [t for t in _USER_FAILS.get(user_id, []) if now - t < FAIL_WINDOW]
+    _USER_FAILS[user_id] = tries
+    if len(tries) >= MAX_FAILS:
+        wait = int(FAIL_WINDOW - (now - tries[0])) + 1
+        raise HTTPException(status_code=429, detail=f"Muitas tentativas. Tente de novo em {wait}s.")
+
+
+def user_throttle_fail(user_id: int) -> None:
+    _USER_FAILS.setdefault(user_id, []).append(time.time())
+
+
+def user_throttle_reset(user_id: int) -> None:
+    _USER_FAILS.pop(user_id, None)
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
